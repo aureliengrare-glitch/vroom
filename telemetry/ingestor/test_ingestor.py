@@ -972,8 +972,14 @@ class IngestorTest(unittest.TestCase):
         self.assertEqual(len(fields), 68)
         self.assertEqual(fields["SentryMode"], {"interval_seconds": 10})
         self.assertEqual(fields["EnergyRemaining"], {"interval_seconds": 120, "minimum_delta": 0.1})
-        self.assertEqual(fields["MilesSinceReset"], {"interval_seconds": 60, "minimum_delta": 0.5})
-        self.assertEqual(fields["SelfDrivingMilesSinceReset"], {"interval_seconds": 60, "minimum_delta": 0.5})
+        self.assertEqual(fields["MilesSinceReset"], {"interval_seconds": 60, "minimum_delta": 1})
+        self.assertEqual(fields["SelfDrivingMilesSinceReset"], {"interval_seconds": 60, "minimum_delta": 1})
+        # Guard mirrors Tesla's server-side rule (HTTP 400 when minimum_delta < 1 on these fields).
+        self.assertEqual(mod.validate_fields(fields), [])
+        bad = dict(fields, SelfDrivingMilesSinceReset={"interval_seconds": 60, "minimum_delta": 0.5})
+        self.assertEqual(len(mod.validate_fields(bad)), 1)
+        missing = dict(fields, MilesSinceReset={"interval_seconds": 60})
+        self.assertEqual(len(mod.validate_fields(missing)), 1)
 
     def test_assisted_driving_no_samples_stays_null_and_late_sample_finalizes_closed_trip(self) -> None:
         # Prior baseline values exist before the trip starts

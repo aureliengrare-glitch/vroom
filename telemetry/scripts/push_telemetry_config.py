@@ -134,11 +134,31 @@ def build_fields() -> dict[str, dict]:
         "VehicleName": interval(3600),
         # --- Assisted driving (v0.4.0+, fields 258-259, firmware 2025.44.25.5+, HW4).
         # Counters only change while driving (at most ~1 signal/min per field while driving,
-        # zero while parked). 60 s + 0.5 mi delta avoids stale end-of-trip values on short drives;
+        # zero while parked). 60 s + 1 mi delta avoids stale end-of-trip values on short drives
+        # (Tesla rejects minimum_delta < 1 for these two fields with HTTP 400);
         # the UI hides the feature completely if the vehicle never streams these fields. ---
-        "MilesSinceReset": {"interval_seconds": 60, "minimum_delta": 0.5},
-        "SelfDrivingMilesSinceReset": {"interval_seconds": 60, "minimum_delta": 0.5},
+        "MilesSinceReset": {"interval_seconds": 60, "minimum_delta": 1},
+        "SelfDrivingMilesSinceReset": {"interval_seconds": 60, "minimum_delta": 1},
     }
+
+
+# Fields for which Tesla's fleet_telemetry_config endpoint requires an explicit minimum_delta >= 1
+# (otherwise it answers HTTP 400, e.g. "SelfDrivingMilesSinceReset requires minimum delta be
+# explicitly set and >= 1").
+MIN_DELTA_AT_LEAST_ONE = ("MilesSinceReset", "SelfDrivingMilesSinceReset")
+
+
+def validate_fields(fields: dict[str, dict]) -> list[str]:
+    """Return a list of human-readable problems Tesla would reject; empty when valid."""
+    problems: list[str] = []
+    for name in MIN_DELTA_AT_LEAST_ONE:
+        spec = fields.get(name)
+        if spec is None:
+            continue
+        delta = spec.get("minimum_delta")
+        if not isinstance(delta, (int, float)) or delta < 1:
+            problems.append(f"{name} requires minimum_delta explicitly set and >= 1 (got {delta!r})")
+    return problems
 
 
 def main() -> int:
@@ -157,6 +177,11 @@ def main() -> int:
     access = json.loads(tokens_path.read_text())["access_token"]
 
     fields = build_fields()
+    problems = validate_fields(fields)
+    if problems:
+        for problem in problems:
+            print(f"ERROR: {problem}", file=sys.stderr)
+        return 2
     payload = {
         "vins": [vin],
         "config": {

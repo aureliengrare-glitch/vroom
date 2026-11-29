@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-11-29
+
+### Fixed
+
+- **Telemetry config (`telemetry/scripts/push_telemetry_config.py`)** — `MilesSinceReset` and `SelfDrivingMilesSinceReset` now use `minimum_delta: 1` mile (was `0.5`). Tesla's `fleet_telemetry_config` endpoint rejects the whole config with HTTP 400 when these two fields have a `minimum_delta` below 1, so the v0.4.0 script could not be pushed as-is. The script now validates this before sending and exits with a clear error instead of a rejected request. Still 68 fields; sampling stays at 60 s, so fewer billed signals than the v0.4.0 value. No app or ingestor changes: dashboard and ingestor are identical to v0.4.0.
+
 ## [0.4.0] - 2026-11-29
 
 ### Added
@@ -19,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Telemetry config (`telemetry/scripts/push_telemetry_config.py`)** — keeps all 66 existing fields, adds `MilesSinceReset` and `SelfDrivingMilesSinceReset` (`60 s`, `minimum_delta: 0.5` miles — counters only change while driving, at most ~1 signal/min per field while driving and zero while parked), sets `SentryMode` to `10 s` (emits on change only) for prompt Aware/Panic capture, and adds `minimum_delta: 0.1` kWh on `EnergyRemaining` (68 fields total). **Deploy note:** push the updated telemetry config to your vehicle and restart the ingestor to start recording assisted-driving km, parking drain, and Sentry events.
+- **Telemetry config (`telemetry/scripts/push_telemetry_config.py`)** — keeps all 66 existing fields, adds `MilesSinceReset` and `SelfDrivingMilesSinceReset` (`60 s`, `minimum_delta: 0.5` miles — corrected to `1` in 0.4.1 — counters only change while driving, at most ~1 signal/min per field while driving and zero while parked), sets `SentryMode` to `10 s` (emits on change only) for prompt Aware/Panic capture, and adds `minimum_delta: 0.1` kWh on `EnergyRemaining` (68 fields total). **Deploy note:** push the updated telemetry config to your vehicle and restart the ingestor to start recording assisted-driving km, parking drain, and Sentry events.
 - **Activity navigation** — the **Trips** tab now includes an iOS segmented control (**Drives** | **Parking** | **Sentry**) with dedicated SPA deep-link routes (`/trips`, `/parking`, `/sentry`) while keeping the 5-tab bottom bar intact.
 - **Service worker** — precache namespace bumped to `shell-v4-*` with `push` and `notificationclick` handlers while preserving the strict pass-through for `/api/*`, `/auth/*`, and `/healthz`.
 
