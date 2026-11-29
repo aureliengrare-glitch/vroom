@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Trip } from '../../shared/upstream-types.ts';
 import { apiGet } from '../api.ts';
+import { PullToRefresh } from '../components/PullToRefresh.tsx';
 import { Badge, EmptyState, ErrorState, RefreshButton, Skeleton } from '../components/Ui.tsx';
 import { durationMs, formatDate, formatDuration, formatNumber, formatTime, MISSING } from '../lib/format.ts';
 import { DARK_STYLE_URL } from '../lib/map.ts';
@@ -18,7 +19,6 @@ function TripMiniMap({ trip }: { trip: Trip }) {
     // MapLibre order is [lng, lat].
     const start: [number, number] = [startLon, startLat];
     const end: [number, number] | null = endLat !== null && endLon !== null ? [endLon, endLat] : null;
-    // ?? also covers an ingestor that predates the dest_* columns (undefined).
     const destLat = trip.dest_lat ?? null;
     const destLon = trip.dest_lon ?? null;
     const dest: [number, number] | null = destLat !== null && destLon !== null ? [destLon, destLat] : null;
@@ -42,12 +42,9 @@ function TripMiniMap({ trip }: { trip: Trip }) {
     }
 
     if (end || dest) {
-      // Built with extend(): a [[a], [b]] literal is read as [south-west, north-east] and, when
-      // the trip runs the other way, "corrected" across the antimeridian into a whole-world bounds.
       const bounds = new maplibregl.LngLatBounds().extend(start);
       if (end) bounds.extend(end);
       if (dest) bounds.extend(dest);
-      // Frame the trip instantly (no flyTo) once the style has rendered, and again if the card is resized.
       const frameTrip = () => {
         const camera = map.cameraForBounds(bounds, { padding: 22, maxZoom: 15 });
         if (camera) map.jumpTo(camera);
@@ -86,84 +83,128 @@ function TripMiniMap({ trip }: { trip: Trip }) {
 
 export function TripsView() {
   const { data, error, loading, refresh } = usePolling((signal) => apiGet('trips', { limit: 200 }, signal), 0);
-  const [expandedId, setExpandedId] = useState<number | null>(null);
+  // undefined = initial load (auto-expand newest trip with coordinates); null = user collapsed all.
+  const [expandedId, setExpandedId] = useState<number | null | undefined>(undefined);
 
   const trips = data?.trips ?? [];
+  const defaultExpandedId = trips.find((t) => t.start_lat !== null && t.start_lon !== null)?.id ?? null;
+  const activeExpandedId = expandedId === undefined ? defaultExpandedId : expandedId;
 
   return (
-    <div class="view">
-      <header class="view-header">
-        <div>
-          <h1>Trips</h1>
-          <div class="view-subtitle">{data ? `${trips.length} trip${trips.length === 1 ? '' : 's'}` : 'History'}</div>
-        </div>
-        <RefreshButton onClick={refresh} spinning={loading} />
-      </header>
+    <PullToRefresh onRefresh={refresh} refreshing={loading && Boolean(data)}>
+      <div class="view view--enter">
+        <header class="view-header">
+          <div>
+            <h1>Trips</h1>
+            <div class="view-subtitle">{data ? `${trips.length} trip${trips.length === 1 ? '' : 's'}` : 'History'}</div>
+          </div>
+          <RefreshButton onClick={refresh} spinning={loading} />
+        </header>
 
-      {loading && !data && (
-        <div class="stack">
-          <Skeleton height={104} />
-          <Skeleton height={104} />
-          <Skeleton height={104} />
-        </div>
-      )}
+        {loading && !data && (
+          <div class="stack">
+            <Skeleton height={116} />
+            <Skeleton height={116} />
+            <Skeleton height={116} />
+          </div>
+        )}
 
-      {error && !data && <ErrorState message="Could not load trips." onRetry={refresh} />}
+        {error && !data && <ErrorState message="Could not load trips." onRetry={refresh} />}
 
-      {data && trips.length === 0 && (
-        <EmptyState title="No trips yet" description="Trips will appear here once the car is driven." />
-      )}
+        {data && trips.length === 0 && (
+          <EmptyState title="No trips yet" description="Trips appear here after your next drive." />
+        )}
 
-      {trips.length > 0 && (
-        <div class="stack">
-          {trips.map((trip) => {
-            const dur = durationMs(trip.started_at, trip.ended_at);
-            const socUsed =
-              trip.start_soc !== null && trip.end_soc !== null
-                ? Math.round((trip.start_soc - trip.end_soc) * 10) / 10
-                : null;
-            const hasCoords = trip.start_lat !== null && trip.start_lon !== null;
-            const isOpen = expandedId === trip.id;
+        {trips.length > 0 && (
+          <div class="stack">
+            {trips.map((trip) => {
+              const dur = durationMs(trip.started_at, trip.ended_at);
+              const socUsed =
+                trip.start_soc !== null && trip.end_soc !== null
+                  ? Math.round((trip.start_soc - trip.end_soc) * 10) / 10
+                  : null;
+              const hasCoords = trip.start_lat !== null && trip.start_lon !== null;
+              const isOpen = activeExpandedId === trip.id;
 
-            return (
-              <article key={trip.id} class="card list-card">
-                <button
-                  type="button"
-                  class="list-card__btn"
-                  disabled={!hasCoords}
-                  onClick={() => hasCoords && setExpandedId(isOpen ? null : trip.id)}
-                >
-                  <div class="list-card__top">
-                    <div>
-                      <div class="list-card__date">{formatDate(trip.started_at)}</div>
-                      <div class="list-card__time">
-                        {formatTime(trip.started_at)} → {trip.ended_at ? formatTime(trip.ended_at) : 'in progress'}
+              return (
+                <article key={trip.id} class="card list-card">
+                  <button
+                    type="button"
+                    class="list-card__btn"
+                    disabled={!hasCoords}
+                    aria-expanded={hasCoords ? isOpen : undefined}
+                    onClick={() => hasCoords && setExpandedId(isOpen ? null : trip.id)}
+                  >
+                    <div class="list-card__top">
+                      <div>
+                        <div class="list-card__date">
+                          {trip.dest_name ? trip.dest_name : formatDate(trip.started_at)}
+                        </div>
+                        <div class="list-card__time">
+                          {trip.dest_name ? `${formatDate(trip.started_at)} · ` : ''}
+                          {formatTime(trip.started_at)} → {trip.ended_at ? formatTime(trip.ended_at) : 'in progress'}
+                        </div>
+                      </div>
+                      <div class="list-card__right">
+                        <span class="list-card__primary num">{formatNumber(trip.distance_km, 'km', 1)}</span>
+                        <div class="list-card__badges">
+                          {typeof trip.wh_per_km === 'number' && (
+                            <Badge tone="neutral">{formatNumber(trip.wh_per_km, 'Wh/km', 0)}</Badge>
+                          )}
+                          {trip.status === 'open' && <Badge tone="ok">In progress</Badge>}
+                        </div>
                       </div>
                     </div>
-                    <div class="list-card__right">
-                      <span class="list-card__primary">{formatNumber(trip.distance_km, 'km', 1)}</span>
-                      {trip.status === 'open' && <Badge tone="ok">In progress</Badge>}
-                    </div>
-                  </div>
 
-                  <div class="list-card__metrics">
-                    <span>Duration: {formatDuration(dur)}</span>
-                    <span>
-                      Battery:{' '}
-                      {trip.start_soc !== null && trip.end_soc !== null
-                        ? `${formatNumber(trip.start_soc, '%', 0)} → ${formatNumber(trip.end_soc, '%', 0)}${socUsed !== null ? ` (-${formatNumber(socUsed, '%', 1)})` : ''}`
-                        : MISSING}
-                    </span>
-                    <span>Max speed: {formatNumber(trip.max_speed_kmh, 'km/h', 0)}</span>
-                    {trip.dest_name && <span>Destination: {trip.dest_name}</span>}
-                  </div>
-                </button>
-                {isOpen && hasCoords && <TripMiniMap trip={trip} />}
-              </article>
-            );
-          })}
-        </div>
-      )}
-    </div>
+                    <div class="list-card__metrics num">
+                      <span>Duration {formatDuration(dur)}</span>
+                      <span>
+                        Battery{' '}
+                        {trip.start_soc !== null && trip.end_soc !== null
+                          ? `${formatNumber(trip.start_soc, '%', 0)}→${formatNumber(trip.end_soc, '%', 0)}${socUsed !== null ? ` (-${formatNumber(socUsed, '%', 0)})` : ''}`
+                          : MISSING}
+                      </span>
+                      {typeof trip.energy_used_kwh === 'number' && (
+                        <span>Energy {formatNumber(trip.energy_used_kwh, 'kWh', 1)}</span>
+                      )}
+                      <span>
+                        Speed{' '}
+                        {typeof trip.avg_speed_kmh === 'number'
+                          ? `avg ${formatNumber(trip.avg_speed_kmh, 'km/h', 0)} · max ${formatNumber(trip.max_speed_kmh, 'km/h', 0)}`
+                          : `max ${formatNumber(trip.max_speed_kmh, 'km/h', 0)}`}
+                      </span>
+                      {typeof trip.avg_outside_temp_c === 'number' && (
+                        <span>Outside {formatNumber(trip.avg_outside_temp_c, '°C', 1)}</span>
+                      )}
+                    </div>
+
+                    {hasCoords && (
+                      <div class="trip-map-toggle">
+                        <span>{isOpen ? 'Hide route map' : 'Show route map'}</span>
+                        <svg
+                          class={isOpen ? 'trip-map-toggle__icon trip-map-toggle__icon--open' : 'trip-map-toggle__icon'}
+                          width="14"
+                          height="14"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="2.2"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          aria-hidden="true"
+                        >
+                          <polyline points="6 9 12 15 18 9" />
+                        </svg>
+                      </div>
+                    )}
+                  </button>
+                  {isOpen && hasCoords && <TripMiniMap trip={trip} />}
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </PullToRefresh>
   );
 }

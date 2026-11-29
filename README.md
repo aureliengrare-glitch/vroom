@@ -1,18 +1,20 @@
 # Vroom
 
-Self-hosted PWA dashboard for Tesla vehicles.
+Self-hosted PWA dashboard for Tesla vehicles only.
 
-Vroom is a private, single-user dashboard for Tesla vehicles (Model 3, Model Y, Model S, Model X, and Cybertruck). It shows live status, a map, trips, charging sessions and simple stats, using the official [Tesla Fleet API](https://developer.tesla.com/docs/fleet-api) and [Fleet Telemetry](https://developer.tesla.com/docs/fleet-api/fleet-telemetry). It does not work with other car brands. A small Node.js server (Hono + `node:sqlite`) authenticates the owner with a passkey (WebAuthn / Face ID) and proxies a fixed set of read-only queries to a local telemetry API.
+Vroom is a private, single-user dashboard for **Tesla vehicles only** (Model 3, Model Y, Model S, Model X, and Cybertruck). It shows live vehicle insights, a map, enriched trips, charging sessions with costs, monthly stats, and battery health, using the official [Tesla Fleet API](https://developer.tesla.com/docs/fleet-api) and [Fleet Telemetry](https://developer.tesla.com/docs/fleet-api/fleet-telemetry). It does not work with other car brands. A small Node.js server (Hono + `node:sqlite`) authenticates the owner with a passkey (WebAuthn / Face ID), stores owner settings locally, and proxies a fixed set of read-only queries to a local telemetry API.
 
 **Vroom is an independent project, not affiliated with or endorsed by Tesla, Inc. Tesla is a trademark of Tesla, Inc.** Each person who deploys it must create and register **their own** Tesla developer application, host their own public key, pair their own virtual key, and **pay their own Fleet API usage**. Tesla’s $10/month personal-use discount may cover light streaming; see Tesla’s current billing docs and set a billing limit.
 
 ## Features
 
-- **Live vehicle status** — battery level and range, charging state, climate, lock and Sentry mode, and the navigation destination while a route is active.
+- **Car home screen & insights** — battery hero with live charging telemetry, active navigation route, and tappable cards with detail sheets for **Security** (lock, doors, trunks, windows, Sentry Mode), **Climate** (temperatures, HVAC, Keep/Dog/Camp mode, defrost, cabin overheat protection), **Tires** (top-down car diagram with 4 corner pressures and low-pressure warnings), **Battery & health**, and **Software & alerts** (firmware updates plus active and recent vehicle alerts).
 - **Dark vector map** — the vehicle’s position on a MapLibre GL map with OpenFreeMap tiles; no API key or account needed.
-- **Trip and charge history** — distance, duration, battery used and navigation destination per trip; energy, AC/DC, peak power and state of charge per charging session.
-- **Simple stats** — battery level over time, distance per day and per week.
-- **Passkey sign-in** — WebAuthn / Face ID, no password, with a long-lived session.
+- **Enriched trip history** — distance, duration, battery used, energy used (`kWh`), efficiency (`Wh/km`), average & max speed, average outside temperature, navigation destination, and an expandable mini-map.
+- **Charging & cost tracking** — classifies sessions as **Home**, **Supercharger**, **DC fast**, or **AC**, shows electrical telemetry (average/peak power, voltage, amps, phases), calculates session costs from your electricity rates, and supports per-session manual cost overrides.
+- **Monthly stats & battery health** — 6-month summaries (distance, efficiency, charging spend, Home vs Supercharger vs DC/AC share), daily battery health trend (`range at 100%` and pack energy), plus SoC, daily/weekly distance, and weekly energy charts.
+- **iOS-first PWA feel** — dark-first visual system with automatic light mode, translucent tab bar, pull-to-refresh, subtle view transitions, and sparing native haptic feedback (with a Settings toggle).
+- **Passkey sign-in & Settings** — WebAuthn / Face ID, no password, long-lived session, and a dedicated Settings screen for electricity rates, Home location/radius, tire pressure threshold, haptics, and backup passkeys.
 - **Self-hosted and single-user** — one small Node.js server you run yourself, plus the companion Fleet Telemetry stack in [`telemetry/`](telemetry/).
 
 ## Screenshots
@@ -67,7 +69,7 @@ echo <CODE> | npm run approve-setup -- -
 
 ## Following a real Tesla
 
-The dashboard talks to a **read-only** HTTP API (`UPSTREAM_URL`, default `http://127.0.0.1:8787`) with the routes `/latest`, `/trips`, `/charges`, `/events`, `/stats` and `/health`. This repository also includes a sanitized **telemetry** stack under [`telemetry/`](telemetry/) (official `tesla/fleet-telemetry`, Mosquitto, a Python ingestor, Caddy templates, and helper scripts).
+The dashboard talks to a **read-only** HTTP API (`UPSTREAM_URL`, default `http://127.0.0.1:8787`) with the routes `/latest`, `/trips`, `/charges`, `/alerts`, `/battery`, `/events`, `/stats` and `/health`. This repository also includes a sanitized **telemetry** stack under [`telemetry/`](telemetry/) (official `tesla/fleet-telemetry`, Mosquitto, a Python ingestor, Caddy templates, and helper scripts).
 
 End-to-end you will need, at minimum:
 
@@ -84,17 +86,17 @@ See [docs/DEPLOY.md](docs/DEPLOY.md) and [telemetry/README.md](telemetry/README.
 
 ## Scripts
 
-| Script                       | Role                                                                                      |
-| ---------------------------- | ----------------------------------------------------------------------------------------- |
-| `npm run dev`                | API server (watch, `127.0.0.1:8790`) + Vite (`127.0.0.1:5173`), upstream = `UPSTREAM_URL` |
-| `npm run dev:mock`           | Same, with a mock ingestor on `127.0.0.1:8797` (`MOCK_EMPTY=1` for empty states)          |
-| `npm run build`              | Compile the server (`dist/server`) and the PWA (`dist/web` + `sw.js`)                     |
-| `npm start`                  | Run the compiled server (`dist/server/main.js`)                                           |
-| `npm test`                   | Vitest suite + a check of the built service worker                                        |
-| `npm run typecheck`          | Typecheck Node, web and service worker                                                    |
-| `npm run lint`               | Biome + `typecheck`                                                                       |
-| `npm run approve-setup -- -` | Approve a reverse-pairing code (from stdin) for the first passkey                         |
-| `npm run cli -- <cmd>`       | `list-setup-requests`, `list-passkeys`, `reset-passkeys --confirm`                        |
+| Script                       | Role                                                                                                                                    |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run dev`                | API server (watch, `127.0.0.1:8790`) + Vite (`127.0.0.1:5173`), upstream = `UPSTREAM_URL`                                               |
+| `npm run dev:mock`           | Same, with a mock ingestor on `127.0.0.1:8797` (`MOCK_EMPTY=1` for empty states, `MOCK_SCENARIO=driving` for active drive + navigation) |
+| `npm run build`              | Compile the server (`dist/server`) and the PWA (`dist/web` + `sw.js`)                                                                   |
+| `npm start`                  | Run the compiled server (`dist/server/main.js`)                                                                                         |
+| `npm test`                   | Vitest suite + a check of the built service worker                                                                                      |
+| `npm run typecheck`          | Typecheck Node, web and service worker                                                                                                  |
+| `npm run lint`               | Biome + `typecheck`                                                                                                                     |
+| `npm run approve-setup -- -` | Approve a reverse-pairing code (from stdin) for the first passkey                                                                       |
+| `npm run cli -- <cmd>`       | `list-setup-requests`, `list-passkeys`, `reset-passkeys --confirm`                                                                      |
 
 In production: `echo <CODE> | docker compose exec -T vroom node dist/server/cli.js approve-setup -` (see `docs/DEPLOY.md`).
 
@@ -105,7 +107,7 @@ Copy [`.env.example`](.env.example). Important variables:
 - `ORIGIN` / `RP_ID` / `RP_NAME` — WebAuthn origin and relying party. `RP_NAME` defaults to `Vroom`.
 - `APP_NAME` / `APP_SHORT_NAME` — product name shown in the PWA (defaults to `Vroom`).
 - `OWNER_DISPLAY_NAME` — name stored with the single owner account (default `Owner`).
-- `LOCALE` / `TIME_ZONE` — UI formatting (defaults `en-US` and `UTC`).
+- `LOCALE` / `TIME_ZONE` — UI formatting (defaults `en-US` and `UTC`, which use 12-hour AM/PM times and month-day dates). Set `LOCALE=en-GB` and e.g. `TIME_ZONE=Europe/Madrid` for 24-hour times and day-month dates (`28 Nov 2026`).
 - `UPSTREAM_URL` — read-only telemetry API, must be a loopback or private host.
 - `HOST` — bind address; public and wildcard binds are refused unless `ALLOW_PUBLIC_BIND=1`.
 
@@ -120,7 +122,8 @@ Architecture and threat model: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Documentation
 
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — design and threat model
+- [docs/DESIGN.md](docs/DESIGN.md) — UI/UX design system, IA, motion and haptics
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — architecture and threat model
 - [docs/DEPLOY.md](docs/DEPLOY.md) — production deploy (Docker, systemd, Caddy)
 - [telemetry/README.md](telemetry/README.md) — Fleet Telemetry stack
 - [CHANGELOG.md](CHANGELOG.md)

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'preact/hooks';
 import { parseLatest } from '../../shared/signals.ts';
 import { apiGet } from '../api.ts';
+import { HapticButton } from '../components/Haptic.tsx';
 import { Badge, ErrorState, RefreshButton, RelativeTime } from '../components/Ui.tsx';
 import { formatNumber } from '../lib/format.ts';
 import { DARK_STYLE_URL, DEFAULT_CENTER, DEFAULT_ZOOM } from '../lib/map.ts';
@@ -94,9 +95,9 @@ export function MapView() {
       <div ref={containerRef} class="map-canvas" />
 
       <div class="map-controls">
-        <button type="button" class="btn map-btn" onClick={recenter}>
+        <HapticButton class="btn map-btn" onClick={recenter}>
           Recenter
-        </button>
+        </HapticButton>
         <RefreshButton onClick={refresh} spinning={loading} />
       </div>
 

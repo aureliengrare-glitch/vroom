@@ -66,9 +66,10 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     proxy: {
-      '/api': API_TARGET,
-      '/auth': API_TARGET,
-      '/healthz': API_TARGET,
+      // Anchor prefixes so module requests like /api.ts and /auth.ts are served by Vite, not proxied.
+      '^/api(?:/|$)': API_TARGET,
+      '^/auth(?:/|$)': API_TARGET,
+      '^/healthz$': API_TARGET,
     },
   },
 });

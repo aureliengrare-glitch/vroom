@@ -14,7 +14,7 @@ declare const self: ServiceWorkerGlobalScope;
 declare const __PRECACHE_MANIFEST__: { version: string; urls: string[] };
 
 const MANIFEST = __PRECACHE_MANIFEST__;
-const CACHE = `shell-${MANIFEST.version}`;
+const CACHE = `shell-v3-${MANIFEST.version}`;
 const NEVER_CACHE = [/^\/api(?:\/|$)/, /^\/auth(?:\/|$)/, /^\/healthz$/];
 
 self.addEventListener('install', (event) => {

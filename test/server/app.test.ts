@@ -179,11 +179,53 @@ describe('FetchUpstreamClient integration', () => {
       const client = new FetchUpstreamClient(`http://127.0.0.1:${port}`, 2000);
       const latest = await client.get('latest', {});
       expect(latest.status).toBe(200);
-      expect(JSON.parse(latest.body).vin).toBe('5YJ3E1EA7KF000001');
+      const latestBody = JSON.parse(latest.body) as {
+        vin: string;
+        latest: { signal_name: string; value_text: string | null }[];
+      };
+      expect(latestBody.vin).toBe('5YJ0000000M0CK000');
+      const bySignal = new Map(latestBody.latest.map((s) => [s.signal_name, s.value_text]));
+      // Default parked scenario has no active route and an upcoming software-update timestamp.
+      expect(bySignal.get('DestinationName')).toBe('');
+      const scheduledMs = Date.parse(bySignal.get('SoftwareUpdateScheduledStartTime') ?? '');
+      expect(scheduledMs).toBeGreaterThan(Date.now());
 
       const events = await client.get('events', { signal: 'Soc', limit: 5 });
       expect(events.status).toBe(200);
       expect(JSON.parse(events.body).events).toHaveLength(5);
+
+      const alerts = await client.get('alerts', { limit: 10 });
+      expect(alerts.status).toBe(200);
+      const alertList = JSON.parse(alerts.body).alerts as { started_at: string; status: string }[];
+      expect(alertList.length).toBeGreaterThan(0);
+      // Active alert timestamp is generated relative to now (not a stale 2025 fixture date).
+      expect(Math.abs(Date.now() - Date.parse(alertList[0]?.started_at ?? ''))).toBeLessThan(2 * 3_600_000);
+
+      const battery = await client.get('battery', { limit: 30 });
+      expect(battery.status).toBe(200);
+      expect(JSON.parse(battery.body).days).toHaveLength(30);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('supports MOCK_SCENARIO=driving with speed and active navigation', async () => {
+    const server = createMockUpstream({ scenario: 'driving' });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    try {
+      const { port } = server.address() as AddressInfo;
+      const client = new FetchUpstreamClient(`http://127.0.0.1:${port}`, 2000);
+      const latest = await client.get('latest', {});
+      expect(latest.status).toBe(200);
+      const rows = (
+        JSON.parse(latest.body) as {
+          latest: { signal_name: string; value_text: string | null; value_num: number | null }[];
+        }
+      ).latest;
+      const map = new Map(rows.map((r) => [r.signal_name, r]));
+      expect(map.get('Gear')?.value_text).toBe('ShiftStateD');
+      expect(map.get('VehicleSpeed')?.value_num).toBeGreaterThan(0);
+      expect(map.get('DestinationName')?.value_text).toBe('Plaza Mayor');
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

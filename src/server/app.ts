@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { AUTH_ROUTES } from '../shared/auth-api.ts';
+import { SETTINGS_ROUTES } from '../shared/settings.ts';
 import type { ChallengeStore } from './auth/challenges.ts';
 import { requireSession } from './auth/middleware.ts';
 import { authRoutes } from './auth/routes.ts';
@@ -18,6 +19,8 @@ import { mountStatic } from './http/static.ts';
 import type { Logger } from './logger.ts';
 import { proxyRoutes } from './proxy/routes.ts';
 import type { UpstreamClient } from './proxy/upstream.ts';
+import { settingsRoutes } from './settings/routes.ts';
+import type { SettingsStore } from './settings/store.ts';
 import { APP_VERSION } from './version.ts';
 
 /** Everything the app needs, injected so tests can pass fakes (in-memory store, fake upstream, fixed clock). */
@@ -25,6 +28,8 @@ export interface AppDeps {
   config: Config;
   logger: Logger;
   store: AuthStore;
+  /** Owner settings + manual charge costs (dashboard DB, not the ingestor). */
+  settings: SettingsStore;
   setupPairing: SetupPairingService;
   sessions: SessionManager;
   challenges: ChallengeStore;
@@ -68,10 +73,14 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.on('POST', '/auth/*', requireJsonPostFromOrigin(config.origin));
   app.route('/', authRoutes(deps));
 
-  // Data: no-store on everything, session required, read-only whitelist proxy to the ingestor.
+  // Data: no-store on everything, session required. The only state-changing /api endpoints are
+  // the settings writes, which go through the same CSRF guard as /auth/* (JSON + exact Origin).
   app.use('/api/*', noStore());
   app.use('/api/*', rateLimit({ name: 'api', windowMs: 60_000, max: 300, now }));
   app.use('/api/*', requireSession(deps.sessions, cookie));
+  app.on('POST', SETTINGS_ROUTES.save, requireJsonPostFromOrigin(config.origin));
+  app.on('POST', SETTINGS_ROUTES.chargeCost, requireJsonPostFromOrigin(config.origin));
+  app.route('/api', settingsRoutes({ settings: deps.settings, now }));
   app.route('/api', proxyRoutes(deps.upstream));
 
   if (deps.serveStatic) mountStatic(app, config.staticDir);

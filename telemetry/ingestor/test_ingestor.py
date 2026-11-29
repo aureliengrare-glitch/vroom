@@ -54,6 +54,33 @@ CREATE TABLE trips (
     status TEXT NOT NULL
 );
 """
+# trips + charges as left by v0.2.0 (dest_* on trips, nothing else)
+LEGACY_V020_DDL = (
+    LEGACY_TRIPS_DDL
+    + """
+CREATE TABLE charges (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    vin TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    ended_at TEXT,
+    start_soc REAL,
+    end_soc REAL,
+    energy_added_kwh REAL,
+    max_power_kw REAL,
+    charger_type TEXT,
+    lat REAL,
+    lon REAL,
+    status TEXT NOT NULL
+);
+"""
+)
+MADRID_SOL = {"latitude": 40.4167, "longitude": -3.7033}
+
+
+def minutes(n: int):
+    from datetime import timedelta
+
+    return TS + timedelta(minutes=n)
 
 
 class FakeMessage:
@@ -82,8 +109,25 @@ class IngestorTest(unittest.TestCase):
     def store(self, signal: str, value: Any) -> None:
         ingestor.store_event(VIN, signal, value, TS, value)
 
+    def store_at(self, signal: str, value: Any, ts: datetime) -> None:
+        ingestor.store_event(VIN, signal, value, ts, value)
+
     def publish(self, field: str, payload: bytes) -> None:
         ingestor.on_message(None, None, FakeMessage(field, payload))
+
+    def publish_topic(self, topic: str, payload: bytes) -> None:
+        msg = FakeMessage("", payload)
+        msg.topic = f"telemetry/{VIN}/{topic}"
+        ingestor.on_message(None, None, msg)
+
+    def charge(self) -> sqlite3.Row:
+        return ingestor.db().execute(
+            "SELECT * FROM charges WHERE vin=? ORDER BY id DESC LIMIT 1", (VIN,)
+        ).fetchone()
+
+    def table_columns(self, table: str) -> list[str]:
+        rows = ingestor.db().execute(f"PRAGMA table_info({table})").fetchall()
+        return [row["name"] for row in rows]
 
     def latest(self, signal: str) -> sqlite3.Row:
         return ingestor.db().execute(
@@ -160,6 +204,340 @@ class IngestorTest(unittest.TestCase):
         ingestor._db = ingestor.connect_db()
         self.assertEqual(self.trip_columns(), columns)
         self.assert_no_destination(self.trip())
+
+    def test_migration_adds_insight_columns_to_a_v020_db_and_keeps_rows(self) -> None:
+        legacy = self.tmp_dir / "v020.db"
+        conn = sqlite3.connect(legacy)
+        conn.executescript(LEGACY_V020_DDL)
+        conn.executescript(
+            "ALTER TABLE trips ADD COLUMN dest_name TEXT; ALTER TABLE trips ADD COLUMN dest_lat REAL;"
+            "ALTER TABLE trips ADD COLUMN dest_lon REAL;"
+        )
+        conn.execute(
+            "INSERT INTO trips (vin, started_at, distance_km, max_speed_kmh, dest_name, status) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (VIN, "2025-01-01T10:00:00.000000Z", 12.5, 88, "Work", "closed"),
+        )
+        conn.execute(
+            "INSERT INTO charges (vin, started_at, energy_added_kwh, charger_type, status) VALUES (?, ?, ?, ?, ?)",
+            (VIN, "2025-01-02T10:00:00.000000Z", 20.0, "ac", "closed"),
+        )
+        conn.commit()
+        conn.close()
+
+        ingestor.SQLITE_PATH = str(legacy)
+        ingestor._db = ingestor.connect_db()
+
+        trip = self.trip()
+        self.assertEqual((trip["distance_km"], trip["max_speed_kmh"], trip["dest_name"], trip["status"]), (12.5, 88, "Work", "closed"))
+        self.assertIsNone(trip["energy_used_kwh"])
+        self.assertIsNone(trip["avg_speed_kmh"])
+        self.assertIsNone(trip["wh_per_km"])
+        self.assertIsNone(trip["avg_outside_temp_c"])
+        charge = self.charge()
+        self.assertEqual((charge["energy_added_kwh"], charge["charger_type"], charge["status"]), (20.0, "ac", "closed"))
+        self.assertIsNone(charge["charger_class"])
+        self.assertIsNone(charge["avg_power_kw"])
+
+        for table, expected in (
+            ("trips", ("energy_used_kwh", "wh_per_km", "avg_speed_kmh", "avg_outside_temp_c")),
+            ("charges", ("charger_class", "fast_charger_type", "avg_power_kw", "peak_voltage_v")),
+        ):
+            columns = self.table_columns(table)
+            for name in expected:
+                self.assertIn(name, columns)
+        columns = (self.table_columns("trips"), self.table_columns("charges"))
+        for table in ("alerts", "battery_days"):
+            self.assertIn(table, {r["name"] for r in ingestor.db().execute("SELECT name FROM sqlite_master WHERE type='table'")})
+
+        ingestor._db.close()
+        ingestor._db = ingestor.connect_db()
+        self.assertEqual((self.table_columns("trips"), self.table_columns("charges")), columns)
+        self.assertEqual(self.trip()["dest_name"], "Work")
+        self.assertEqual(self.charge()["energy_added_kwh"], 20.0)
+
+    # Enum / unit decoding
+
+    def test_enum_signals_are_stored_verbatim_so_the_dashboard_can_decode_them(self) -> None:
+        doors = {"DriverFront": False, "DriverRear": False, "PassengerFront": False, "PassengerRear": False,
+                 "TrunkFront": False, "TrunkRear": True}
+        self.publish("DoorState", doors)
+        self.publish("FdWindow", "WindowStatePartiallyOpen")
+        self.publish("RdWindow", "WindowStateClosed")
+        self.publish("SentryMode", "SentryModeStateArmed")
+        self.publish("ClimateKeeperMode", "ClimateKeeperModeStateDog")
+        self.publish("HvacPower", "HvacPowerStateOn")
+        self.publish("CabinOverheatProtectionMode", "CabinOverheatProtectionModeStateFanOnly")
+        self.publish("TpmsSoftWarnings", {"front_left": True})
+        self.publish("TpmsHardWarnings", {})
+        self.publish("ChargePortDoorOpen", False)
+        self.publish("BatteryHeaterOn", True)
+
+        self.assertEqual(json.loads(self.latest("DoorState")["value_text"]), doors)
+        self.assertIsNone(self.latest("DoorState")["value_num"])
+        self.assertEqual(self.latest("FdWindow")["value_text"], "WindowStatePartiallyOpen")
+        self.assertEqual(self.latest("RdWindow")["value_text"], "WindowStateClosed")
+        self.assertEqual(self.latest("SentryMode")["value_text"], "SentryModeStateArmed")
+        self.assertEqual(self.latest("ClimateKeeperMode")["value_text"], "ClimateKeeperModeStateDog")
+        self.assertEqual(self.latest("HvacPower")["value_text"], "HvacPowerStateOn")
+        self.assertEqual(self.latest("CabinOverheatProtectionMode")["value_text"], "CabinOverheatProtectionModeStateFanOnly")
+        self.assertEqual(json.loads(self.latest("TpmsSoftWarnings")["value_text"]), {"front_left": True})
+        self.assertEqual(self.latest("TpmsHardWarnings")["value_text"], "{}")
+        self.assertEqual(self.latest("ChargePortDoorOpen")["value_text"], "False")
+        self.assertEqual(self.latest("BatteryHeaterOn")["value_num"], 1.0)
+        for name in ("TpmsPressureFl", "TpmsPressureFr", "TpmsPressureRl", "TpmsPressureRr"):
+            self.store(name, 2.7)
+            self.assertEqual(self.latest(name)["value_num"], 2.7)
+
+    def test_enum_prefixes_are_stripped_for_charger_details(self) -> None:
+        self.assertEqual(ingestor.strip_enum_prefix("FastChargerSupercharger", "FastCharger", "CableType"), "Supercharger")
+        self.assertEqual(ingestor.strip_enum_prefix("FastChargerCombo", "FastCharger", "CableType"), "Combo")
+        self.assertEqual(ingestor.strip_enum_prefix("CableTypeIEC", "FastCharger", "CableType"), "IEC")
+        self.assertEqual(ingestor.strip_enum_prefix("Other", "FastCharger", "CableType"), "Other")
+
+    def test_vehicle_speed_mph_and_odometer_miles_are_converted_to_metric(self) -> None:
+        self.store("Odometer", 1000.0)  # miles
+        ingestor.start_trip(VIN, TS)
+        self.assertEqual(self.trip()["start_odometer_km"], 1609.344)
+        self.store("VehicleSpeed", 60)  # mph, per the Fleet Telemetry docs
+        self.assertEqual(self.trip()["max_speed_kmh"], 96.56)
+        self.store("VehicleSpeed", 45)
+        self.assertEqual(self.trip()["max_speed_kmh"], 96.56)
+        self.assertEqual(ingestor.miles_to_km(1), ingestor.MILES_TO_KM)
+
+    # Charging sessions
+
+    def test_charge_sessions_are_classified_and_summarised_at_close(self) -> None:
+        # Supercharger session (inactive AC channel reporting 0 kW must not dilute avg_power_kw)
+        self.store("DetailedChargeState", "DetailedChargeStateCharging")
+        self.store("ACChargingPower", 0.0)
+        self.store("DCChargingPower", 120.5)
+        self.store_at("DCChargingPower", 150.2, minutes(5))
+        self.store("DCChargingEnergyIn", 41.2)
+        self.store("FastChargerPresent", "True")
+        self.store("FastChargerType", "FastChargerSupercharger")
+        self.store("ChargingCableType", "CableTypeIEC")
+        self.store("ChargerPhases", 0)
+        self.store("PackVoltage", 388.4)
+        self.store("PackCurrent", 95.1)
+        self.store_at("DetailedChargeState", "DetailedChargeStateComplete", minutes(20))
+        sc = self.charge()
+        self.assertEqual(sc["status"], "closed")
+        self.assertEqual(sc["charger_class"], "supercharger")
+        self.assertEqual(sc["charger_type"], "dc")
+        self.assertEqual(sc["fast_charger_type"], "Supercharger")
+        self.assertEqual(sc["cable_type"], "IEC")
+        self.assertEqual(sc["max_power_kw"], 150.2)
+        self.assertAlmostEqual(sc["avg_power_kw"], (120.5 + 150.2) / 2, places=3)
+        self.assertEqual(sc["pack_voltage_v"], 388.4)
+        self.assertEqual(sc["pack_current_a"], 95.1)
+        self.assertEqual(sc["energy_added_kwh"], 41.2)
+
+        # Other DC fast charger (CCS)
+        self.store("DetailedChargeState", "DetailedChargeStateCharging")
+        self.store("DCChargingPower", 90)
+        self.store("FastChargerType", "FastChargerCombo")
+        self.store("DetailedChargeState", "DetailedChargeStateStopped")
+        self.assertEqual(self.charge()["charger_class"], "dc")
+        self.assertEqual(self.charge()["fast_charger_type"], "Combo")
+
+        # AC session at home
+        self.store("Location", MADRID_SOL)
+        self.store("Soc", 40)
+        self.store("DetailedChargeState", "DetailedChargeStateCharging")
+        self.store("ACChargingPower", 11.0)
+        self.store_at("ACChargingPower", 7.4, minutes(30))
+        self.store("ACChargingEnergyIn", 18.6)
+        self.store("ChargerVoltage", 230.4)
+        self.store_at("ChargerVoltage", 232.9, minutes(10))
+        self.store("ChargeAmps", 16)
+        self.store("ChargerPhases", 3)
+        self.store_at("Soc", 58, minutes(120))
+        self.store_at("DetailedChargeState", "DetailedChargeStateComplete", minutes(150))
+        ac = self.charge()
+        self.assertEqual(ac["charger_class"], "ac")
+        self.assertEqual(ac["charger_type"], "ac")
+        self.assertEqual(ac["max_power_kw"], 11.0)
+        self.assertAlmostEqual(ac["avg_power_kw"], 9.2, places=3)
+        self.assertEqual(ac["peak_voltage_v"], 232.9)
+        self.assertEqual(ac["charge_amps"], 16)
+        self.assertEqual(ac["phases"], 3)
+        self.assertEqual((ac["start_soc"], ac["end_soc"]), (40, 58))
+        self.assertEqual((ac["lat"], ac["lon"]), (40.4167, -3.7033))
+
+        server = self.serve()
+        charges = self.get(server, "/charges")["charges"]
+        self.assertEqual([c["charger_class"] for c in charges], ["ac", "dc", "supercharger"])
+        self.assertEqual(charges[2]["fast_charger_type"], "Supercharger")
+        for hidden in ("power_sum", "power_count"):
+            self.assertNotIn(hidden, charges[0])
+
+    def test_open_charge_reports_progress_without_a_class(self) -> None:
+        self.store("DetailedChargeState", "DetailedChargeStateCharging")
+        self.store("ACChargingPower", 11)
+        self.store("FastChargerType", "FastChargerSupercharger")
+        ch = self.charge()
+        self.assertEqual(ch["status"], "open")
+        self.assertIsNone(ch["charger_class"])
+        self.assertIsNone(ch["avg_power_kw"])
+        server = self.serve()
+        self.assertEqual(self.get(server, "/charges")["charges"][0]["status"], "open")
+
+    # Trips
+
+    def test_trip_enrichment_energy_speed_and_temperature(self) -> None:
+        self.store("Odometer", 100.0)
+        self.store("Soc", 80)
+        self.store("EnergyRemaining", 50.0)
+        self.store("NominalFullPackEnergyKwh", 75.0)
+        self.store_at("Gear", "ShiftStateD", TS)  # the real enum name: starts a trip on its own
+        self.assertEqual(self.trip()["status"], "open")
+        self.store_at("VehicleSpeed", 50, minutes(5))
+        self.store_at("VehicleSpeed", 70, minutes(10))
+        self.store_at("OutsideTemp", 12.0, minutes(5))
+        self.store_at("OutsideTemp", 14.0, minutes(15))
+        self.store_at("Odometer", 105.0, minutes(30))  # +5 miles = 8.047 km
+        self.store_at("Soc", 70, minutes(30))
+        self.store_at("EnergyRemaining", 45.5, minutes(30))
+        self.store_at("Gear", "ShiftStateP", minutes(30))  # Park closes the trip immediately
+        trip = self.trip()
+        self.assertEqual(trip["status"], "closed")
+        self.assertAlmostEqual(trip["distance_km"], 8.047, places=3)
+        self.assertEqual(trip["energy_used_kwh"], 4.5)
+        self.assertEqual(trip["wh_per_km"], round(4.5 * 1000 / 8.047, 1))
+        self.assertAlmostEqual(trip["avg_speed_kmh"], 8.047 / 0.5, places=2)
+        self.assertEqual(trip["max_speed_kmh"], 112.65)
+        self.assertEqual(trip["avg_outside_temp_c"], 13.0)
+
+        server = self.serve()
+        row = self.get(server, "/trips")["trips"][0]
+        self.assertEqual(row["energy_used_kwh"], 4.5)
+        self.assertEqual(row["avg_speed_kmh"], trip["avg_speed_kmh"])
+        self.assertNotIn("outside_temp_sum", row)
+        self.assertNotIn("outside_temp_count", row)
+
+    def test_trip_energy_falls_back_to_soc_delta_times_nominal_pack(self) -> None:
+        self.store("Soc", 90)
+        self.store("NominalFullPackEnergyKwh", 75.0)
+        self.store("Odometer", 200.0)
+        ingestor.start_trip(VIN, TS)
+        self.store_at("Soc", 82, minutes(30))
+        self.store_at("Odometer", 203.0, minutes(30))  # 4.828 km
+        ingestor.finish_trip(VIN, minutes(30))
+        trip = self.trip()
+        self.assertEqual(trip["energy_used_kwh"], 6.0)
+        self.assertEqual(trip["wh_per_km"], round(6.0 * 1000 / 4.828, 1))
+
+    def test_trip_energy_is_unknown_without_energy_remaining_or_pack_size(self) -> None:
+        self.store("Soc", 90)
+        self.store("Odometer", 200.0)
+        ingestor.start_trip(VIN, TS)
+        self.store_at("Soc", 85, minutes(30))
+        self.store_at("Odometer", 202.0, minutes(30))
+        ingestor.finish_trip(VIN, minutes(30))
+        self.assertIsNone(self.trip()["energy_used_kwh"])
+        self.assertIsNone(self.trip()["wh_per_km"])
+
+    def test_trip_closes_after_idle_time_measured_on_event_time(self) -> None:
+        self.store_at("VehicleSpeed", 30, TS)
+        self.assertEqual(self.trip()["status"], "open")
+        self.store_at("VehicleSpeed", 0, minutes(1))
+        self.assertEqual(self.trip()["status"], "open")
+        self.store_at("VehicleSpeed", 0, minutes(5))
+        self.assertEqual(self.trip()["status"], "closed")
+        # Reopening right after creates a new trip.
+        self.store_at("VehicleSpeed", 30, minutes(6))
+        rows = ingestor.db().execute("SELECT status FROM trips ORDER BY id").fetchall()
+        self.assertEqual([r["status"] for r in rows], ["closed", "open"])
+
+    # Alerts
+
+    def test_alerts_are_ingested_from_current_and_history_topics(self) -> None:
+        current = {
+            "StartedAt": "2025-01-14T22:10:00Z",
+            "Audiences": ["Customer"],
+        }
+        self.publish_topic("alerts/TirePressureLow/current", json.dumps(current).encode())
+        rows = ingestor.db().execute("SELECT * FROM alerts").fetchall()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["name"], "TirePressureLow")
+        self.assertEqual(json.loads(rows[0]["audiences"]), ["Customer"])
+        self.assertIsNone(rows[0]["ended_at"])
+        self.assertEqual(rows[0]["started_at"], "2025-01-14T22:10:00.000000Z")
+
+        # Same alert republished: no duplicate.
+        self.publish_topic("alerts/TirePressureLow/current", json.dumps(current).encode())
+        self.assertEqual(ingestor.db().execute("SELECT COUNT(*) AS n FROM alerts").fetchone()["n"], 1)
+
+        # History carries the ended state and older occurrences.
+        history = [
+            {"StartedAt": "2025-01-02T08:00:00Z", "EndedAt": "2025-01-02T09:00:00Z", "Audiences": ["Customer"]},
+            {"StartedAt": "2025-01-14T22:10:00Z", "EndedAt": "2025-01-15T06:00:00Z", "Audiences": ["Customer"]},
+        ]
+        self.publish_topic("alerts/TirePressureLow/history", json.dumps(history).encode())
+        self.publish_topic("alerts/ChargePortDoorOpen/current", b'{"StartedAt":"2025-01-15T07:00:00Z","Audiences":null}')
+        rows = ingestor.db().execute("SELECT * FROM alerts ORDER BY started_at").fetchall()
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(rows[1]["ended_at"], "2025-01-15T06:00:00.000000Z")
+        self.assertIsNone(rows[2]["audiences"])
+
+        # Malformed records are ignored.
+        self.publish_topic("alerts/Broken/current", b'{"EndedAt":"2025-01-15T07:00:00Z"}')
+        self.publish_topic("alerts/Broken/history", b'not json')
+        self.assertEqual(ingestor.db().execute("SELECT COUNT(*) AS n FROM alerts").fetchone()["n"], 3)
+        self.assertIsNone(self.latest("alert:Broken"))
+
+        server = self.serve()
+        alerts = self.get(server, "/alerts")["alerts"]
+        self.assertEqual([a["status"] for a in alerts], ["active", "ended", "ended"])
+        self.assertEqual(alerts[0]["name"], "ChargePortDoorOpen")
+        self.assertIsNone(alerts[0]["audiences"])
+        self.assertEqual(alerts[1]["name"], "TirePressureLow")
+        self.assertEqual(alerts[1]["audiences"], ["Customer"])
+        self.assertEqual(alerts[0]["ended_at"], None)
+
+    # Battery health snapshots
+
+    def test_battery_snapshot_keeps_the_highest_soc_sample_of_each_day(self) -> None:
+        self.store("Soc", 40)
+        self.store("RatedRange", 150.0)
+        self.assertEqual(ingestor.db().execute("SELECT COUNT(*) AS n FROM battery_days").fetchone()["n"], 0)
+
+        self.store("Soc", 80)
+        self.store_at("Soc", 80, minutes(1))
+        self.store("RatedRange", 200.0)  # miles -> 321.9 km at 80 % -> 402.3 km at 100 %
+        self.store("EstBatteryRange", 190.0)
+        self.store("EnergyRemaining", 48.5)
+        self.store("ModuleTempMin", 18.5)
+        self.store("ModuleTempMax", 21.0)
+        self.store("BatteryHeaterOn", False)
+        self.store("NominalFullPackEnergyKwh", 75.0)
+        row = ingestor.db().execute("SELECT * FROM battery_days").fetchone()
+        self.assertEqual(row["soc"], 80)
+        self.assertEqual(row["range_at_100_km"], 402.3)
+        self.assertEqual(row["rated_range_km"], 321.9)
+        self.assertEqual(row["range_km"], 305.8)
+        self.assertEqual(row["energy_remaining_kwh"], 48.5)
+        self.assertEqual(row["nominal_full_pack_kwh"], 75.0)
+        self.assertEqual((row["module_temp_min_c"], row["module_temp_max_c"]), (18.5, 21.0))
+        self.assertEqual(row["battery_heater_on"], 0)
+
+        # A lower sample the same day does not replace it; a higher one does.
+        self.store_at("Soc", 70, minutes(2))
+        self.assertEqual(ingestor.db().execute("SELECT soc FROM battery_days").fetchone()["soc"], 80)
+        self.store_at("Soc", 90, minutes(3))
+        row = ingestor.db().execute("SELECT soc, range_at_100_km FROM battery_days").fetchone()
+        self.assertEqual(row["soc"], 90)
+        self.assertEqual(row["range_at_100_km"], 357.6)
+
+        # Next day: separate row.
+        self.store_at("Soc", 85, minutes(60 * 26))
+        self.assertEqual(ingestor.db().execute("SELECT COUNT(*) AS n FROM battery_days").fetchone()["n"], 2)
+
+        server = self.serve()
+        days = self.get(server, "/battery")["days"]
+        self.assertEqual([d["soc"] for d in days], [85, 90])
+        self.assertEqual(days[1]["range_at_100_km"], 357.6)
 
     # Invalid / empty values
 

@@ -17,6 +17,8 @@ export const ALLOWED_QUERY: Record<UpstreamEndpoint, readonly (keyof UpstreamQue
   events: ['vin', 'limit', 'signal'],
   stats: ['vin'],
   health: [],
+  alerts: ['vin', 'limit'],
+  battery: ['vin', 'limit'],
 };
 
 export const VIN_PATTERN = /^[A-HJ-NPR-Z0-9]{17}$/;

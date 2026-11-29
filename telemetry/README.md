@@ -72,18 +72,35 @@ Pushing a config changes what the car streams. Review the field list first; noth
 
 ## Streamed fields
 
-`scripts/push_telemetry_config.py` subscribes the car to these Fleet Telemetry fields (protobuf `Field` names):
+`scripts/push_telemetry_config.py` subscribes the car to these Fleet Telemetry fields (protobuf `Field` names from `teslamotors/fleet-telemetry` `protos/vehicle_data.proto`). `minimum_delta` requires firmware `2024.44.32+` and keeps noisy numeric streams modest:
 
-| Interval | Fields                                                                                                                                                                    |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 5 s      | `Gear`                                                                                                                                                                    |
-| 10 s     | `Location` (`minimum_delta` 20 m), `VehicleSpeed`, `ChargeState`, `DetailedChargeState`, `Locked`                                                                         |
-| 30 s     | `Soc`, `DCChargingPower`, `FastChargerPresent`, `DestinationName`, `DestinationLocation`, `MinutesToArrival`, `MilesToArrival`                                            |
-| 60 s     | `Odometer`, `BatteryLevel`, `ACChargingPower`, `ACChargingEnergyIn`, `DCChargingEnergyIn`, `SentryMode`, `ExpectedEnergyPercentAtTripArrival`, `RouteTrafficMinutesDelay` |
-| 120 s    | `EstBatteryRange`, `ChargeLimitSoc`, `TimeToFullCharge`, `InsideTemp`, `OutsideTemp`                                                                                      |
-| 3600 s   | `Version`                                                                                                                                                                 |
+| Interval | Fields                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 5 s      | `Gear`                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| 10 s     | `Location` (`minimum_delta` 20 m), `VehicleSpeed` (mph), `ChargeState`, `DetailedChargeState`, `Locked`                                                                                                                                                                                                                                                                                                                            |
+| 30 s     | `Soc`, `DCChargingPower`, `FastChargerPresent`, `ChargerVoltage` (`minimum_delta` 1 V), `ChargeAmps`, `PackVoltage` (`minimum_delta` 1 V), `PackCurrent` (`minimum_delta` 0.5 A), `DestinationName`, `DestinationLocation`, `MinutesToArrival`, `MilesToArrival`                                                                                                                                                                   |
+| 60 s     | `Odometer` (miles), `BatteryLevel`, `ACChargingPower`, `ACChargingEnergyIn`, `DCChargingEnergyIn`, `SentryMode`, `DoorState`, `FdWindow`, `FpWindow`, `RdWindow`, `RpWindow`, `FastChargerType`, `ChargingCableType`, `HvacPower`, `HvacACEnabled`, `ClimateKeeperMode`, `ExpectedEnergyPercentAtTripArrival`, `RouteTrafficMinutesDelay`                                                                                          |
+| 120 s    | `EstBatteryRange`, `RatedRange`, `EnergyRemaining`, `ModuleTempMin`, `ModuleTempMax`, `BatteryHeaterOn`, `ChargeLimitSoc`, `TimeToFullCharge`, `EstimatedHoursToChargeTermination`, `ChargerPhases`, `ChargePortDoorOpen`, `InsideTemp`, `OutsideTemp`, `CabinOverheatProtectionMode`, `DefrostMode`, `SoftwareUpdateDownloadPercentComplete` (`minimum_delta` 1), `SoftwareUpdateInstallationPercentComplete` (`minimum_delta` 1) |
+| 600 s    | `TpmsPressureFl` / `Fr` / `Rl` / `Rr` (`minimum_delta` 0.05 bar), `TpmsSoftWarnings`, `TpmsHardWarnings`, `SoftwareUpdateAvailable`, `SoftwareUpdateInProgress`                                                                                                                                                                                                                                                                    |
+| 3600 s   | `Version`, `VehicleName`, `NominalFullPackEnergyKwh`, `SoftwareUpdateVersion`, `SoftwareUpdateScheduledStartTime`, `SoftwareUpdateExpectedDurationMinutes`                                                                                                                                                                                                                                                                         |
 
-`DestinationName`, `DestinationLocation`, `MinutesToArrival` and `MilesToArrival` need firmware 2024.26 or later; `ExpectedEnergyPercentAtTripArrival` and `RouteTrafficMinutesDelay` first appeared in 2024.44.25 and 2024.45.25. On older firmware they simply never arrive.
+Firmware notes (per `teslamotors/fleet-telemetry` `protos/vehicle_data.proto`):
+
+- `DestinationName`, `DestinationLocation`, `MinutesToArrival` and `MilesToArrival` need firmware `2024.26+`; `DetailedChargeState` (field 179) needs `2024.38+`.
+- Fields `180–183` and `185–228` (`ExpectedEnergyPercentAtTripArrival`, `RouteTrafficMinutesDelay`, `ChargePortDoorOpen`, `Tpms*Warnings`, `Climate*`, `Hvac*`, `DefrostMode`, `CabinOverheatProtectionMode`, `FastChargerType`, `ChargingCableType`, `EstimatedHoursToChargeTermination`, `SoftwareUpdateVersion`, `SoftwareUpdate*PercentComplete`, `SoftwareUpdateScheduledStartTime`, `SoftwareUpdateExpectedDurationMinutes`) first appeared in `2024.44.25` / `2024.45.25+`.
+- Field `184` (`ChargerVoltage`), fields `229–238`, and `minimum_delta` first appeared in `2024.44.32` / `2024.45.32+`. On firmware older than `2024.44.32`, `DoorState` swaps `PassengerFront` and `DriverRear` (the dashboard accounts for this using `Version`).
+- For reference from `vehicle_data.proto`: fields `239–257` are `2025.2.6+` (device client `1.0.0`) and fields `258–259` are `2025.44.25.5+` (device client `1.2.0`).
+- Fields `260–269` (`NominalFullPackEnergyKwh` = 263, `SoftwareUpdateAvailable` = 266, `SoftwareUpdateInProgress` = 267) first appeared in `2026.32+` (device client `1.3.0`) per `vehicle_data.proto`; on older vehicles/firmware they simply never arrive and the UI shows an empty state.
+- `VehicleSpeed` is reported in **miles per hour** and `Odometer`, `EstBatteryRange`, `RatedRange` and `MilesToArrival` are in **miles**; the ingestor and dashboard convert them to km / km/h consistently.
+
+### Vehicle alerts (`alerts` record type)
+
+Vehicle alerts are not `fields` entries: Tesla streams them as the separate `alerts` record type (`protos/vehicle_alert.proto`, `alert_types: ["customer", "service"]` in `push_telemetry_config.py`). `tesla/fleet-telemetry` dispatches them to MQTT on:
+
+- `telemetry/{vin}/alerts/{name}/current` — JSON object `{"StartedAt": RFC3339, "EndedAt": RFC3339?, "Audiences": [...] | null}`
+- `telemetry/{vin}/alerts/{name}/history` — JSON array of the same objects
+
+The ingestor upserts rows into the `alerts` table keyed by `(vin, name, started_at)` so `current` and `history` converge; an alert is active while `ended_at IS NULL`.
 
 ### Navigation destination
 
@@ -93,9 +110,11 @@ The six navigation fields describe the active route. While no destination is set
 - stores `DestinationLocation.value_text` as compact JSON `{"latitude":..,"longitude":..}`, like `Location`;
 - while a trip is open, copies every **valid** `DestinationName` and `DestinationLocation` to the trip's `dest_name`, `dest_lat` and `dest_lon`. A later invalid value does not overwrite them, so the trip keeps the last destination that was actually set; a new valid destination replaces it.
 
-Not streamed on purpose: `RouteLastUpdated` (documented by Tesla as broken and returning no data), `RouteLine` (a large base64 polyline, not needed to show a destination), `OriginLocation` (trips already store `start_lat`/`start_lon`) and `MaxSpeedToReachDestinationMph` (firmware 2026.32 or later).
+Not streamed on purpose: `RouteLastUpdated` (documented by Tesla as broken and returning no data), `RouteLine` (a large base64 polyline, not needed to show a destination), `OriginLocation` (trips already store `start_lat`/`start_lon`), `TpmsLastSeenPressureTime*` (extra signal volume not needed since `vehicle_latest.updated_at` tracks freshness) and `MaxSpeedToReachDestinationMph` (field 265, firmware `2026.32+` per `vehicle_data.proto`).
 
-`dest_name`, `dest_lat` and `dest_lon` are nullable columns added after the first schema. At startup the ingestor adds any that an existing database lacks (`ALTER TABLE`, idempotent); older trips are kept and stay NULL.
+### Schema migrations
+
+All tables (`alerts`, `battery_days`) use `CREATE TABLE IF NOT EXISTS` and all new columns on `trips` (`dest_*`, `start_energy_kwh`, `end_energy_kwh`, `energy_used_kwh`, `wh_per_km`, `avg_speed_kmh`, `outside_temp_*`, `avg_outside_temp_c`) and `charges` (`charger_class`, `fast_charger_type`, `cable_type`, `avg_power_kw`, `power_*`, `peak_voltage_v`, `pack_voltage_v`, `pack_current_a`, `charge_amps`, `phases`) are added via additive, idempotent `ALTER TABLE ... ADD COLUMN` guarded by `PRAGMA table_info`. Existing rows are preserved with NULL in new columns.
 
 ## Tests
 
@@ -116,6 +135,8 @@ The ingestor exposes, on `127.0.0.1:8787` by default:
 - `GET /latest`
 - `GET /trips`
 - `GET /charges`
+- `GET /alerts`
+- `GET /battery`
 - `GET /events?signal=Soc`
 - `GET /stats`
 

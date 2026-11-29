@@ -1,15 +1,33 @@
 {
-  "vin": "5YJ3E1EA7KF000001",
+  "vin": "5YJ0000000M0CK000",
   "charges": [
     {
-      "id": 2, "started_at": "2025-01-13T22:00:00Z", "ended_at": "2025-01-14T03:10:00Z",
-      "start_soc": 52, "end_soc": 90, "energy_added_kwh": 29.4, "max_power_kw": 7.2,
-      "charger_type": "AC", "lat": 39.4699, "lon": -0.3763, "status": "closed"
+      "id": 4, "started_at": "2025-01-13T22:00:00Z", "ended_at": "2025-01-14T03:10:00Z",
+      "start_soc": 52, "end_soc": 80, "energy_added_kwh": 21.0, "max_power_kw": 11.0, "avg_power_kw": 7.9,
+      "charger_type": "ac", "charger_class": "ac", "fast_charger_type": null, "cable_type": "IEC",
+      "peak_voltage_v": 233.1, "pack_voltage_v": 372.5, "pack_current_a": -16.4, "charge_amps": 16, "phases": 3,
+      "lat": 40.415, "lon": -3.71, "status": "closed"
     },
     {
-      "id": 1, "started_at": "2025-01-11T15:20:00Z", "ended_at": "2025-01-11T15:48:00Z",
-      "start_soc": 18, "end_soc": 80, "energy_added_kwh": 47.8, "max_power_kw": 168.5,
-      "charger_type": "DC", "lat": 39.5143, "lon": -0.4189, "status": "closed"
+      "id": 3, "started_at": "2025-01-11T15:20:00Z", "ended_at": "2025-01-11T15:48:00Z",
+      "start_soc": 18, "end_soc": 80, "energy_added_kwh": 46.5, "max_power_kw": 168.5, "avg_power_kw": 96.2,
+      "charger_type": "dc", "charger_class": "supercharger", "fast_charger_type": "Supercharger", "cable_type": "IEC",
+      "peak_voltage_v": null, "pack_voltage_v": 385.3, "pack_current_a": 142.0, "charge_amps": null, "phases": 0,
+      "lat": 40.4531, "lon": -3.69, "status": "closed"
+    },
+    {
+      "id": 2, "started_at": "2025-01-09T22:30:00Z", "ended_at": "2025-01-10T04:50:00Z",
+      "start_soc": 44, "end_soc": 80, "energy_added_kwh": 27.0, "max_power_kw": 11.0, "avg_power_kw": 7.4,
+      "charger_type": "ac", "charger_class": "ac", "fast_charger_type": null, "cable_type": "IEC",
+      "peak_voltage_v": 231.8, "pack_voltage_v": 370.9, "pack_current_a": -15.9, "charge_amps": 16, "phases": 3,
+      "lat": 40.415, "lon": -3.71, "status": "closed"
+    },
+    {
+      "id": 1, "started_at": "2025-01-05T13:10:00Z", "ended_at": "2025-01-05T13:40:00Z",
+      "start_soc": 30, "end_soc": 78, "energy_added_kwh": 36.0, "max_power_kw": 110.2, "avg_power_kw": 54.0,
+      "charger_type": "dc", "charger_class": "dc", "fast_charger_type": "Combo", "cable_type": "IEC",
+      "peak_voltage_v": null, "pack_voltage_v": 380.1, "pack_current_a": 118.5, "charge_amps": null, "phases": 0,
+      "lat": 40.4089, "lon": -3.7308, "status": "closed"
     }
   ]
 }

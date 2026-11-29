@@ -4,7 +4,17 @@ import type { Hono } from 'hono';
 import type { AppEnv } from './env.ts';
 
 /** Client-side routes that must return index.html (history routing). Keep in sync with web/router.ts. */
-export const SPA_ROUTES = ['/', '/map', '/trips', '/charges', '/stats', '/login', '/setup'] as const;
+export const SPA_ROUTES = [
+  '/',
+  '/map',
+  '/trips',
+  '/charges',
+  '/charging',
+  '/stats',
+  '/settings',
+  '/login',
+  '/setup',
+] as const;
 
 const NO_CACHE_FILES = new Set(['/sw.js', '/index.html', '/manifest.webmanifest']);
 

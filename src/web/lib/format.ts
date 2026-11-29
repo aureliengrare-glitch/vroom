@@ -9,8 +9,10 @@ export let TIME_ZONE = DEFAULT_TIME_ZONE;
 let dateTimeFmt = makeDateTimeFmt();
 let dateFmt = makeDateFmt();
 let timeFmt = makeTimeFmt();
+let monthFmt = makeMonthFmt();
 let relativeFmt = makeRelativeFmt();
 let numberCache = new Map<string, Intl.NumberFormat>();
+let currencyCache = new Map<string, Intl.NumberFormat>();
 
 function makeDateTimeFmt(): Intl.DateTimeFormat {
   return new Intl.DateTimeFormat(LOCALE, {
@@ -40,6 +42,14 @@ function makeTimeFmt(): Intl.DateTimeFormat {
   });
 }
 
+function makeMonthFmt(): Intl.DateTimeFormat {
+  return new Intl.DateTimeFormat(LOCALE, {
+    timeZone: 'UTC',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
 function makeRelativeFmt(): Intl.RelativeTimeFormat {
   return new Intl.RelativeTimeFormat(LOCALE, {
     style: 'short',
@@ -57,8 +67,10 @@ export function configureFormat(opts: { locale: string; timeZone: string }): voi
   dateTimeFmt = makeDateTimeFmt();
   dateFmt = makeDateFmt();
   timeFmt = makeTimeFmt();
+  monthFmt = makeMonthFmt();
   relativeFmt = makeRelativeFmt();
   numberCache = new Map();
+  currencyCache = new Map();
 }
 
 export function getLocale(): string {
@@ -146,4 +158,44 @@ export function durationMs(startIso: string | null | undefined, endIso: string |
   const end = Date.parse(endIso);
   if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return null;
   return end - start;
+}
+
+/** Format a monetary amount in the configured locale and ISO 4217 currency (e.g. "€12.40"). */
+export function formatCurrency(amount: number | null | undefined, currency: string): string {
+  if (typeof amount !== 'number' || !Number.isFinite(amount)) return MISSING;
+  let fmt = currencyCache.get(currency);
+  if (!fmt) {
+    try {
+      fmt = new Intl.NumberFormat(LOCALE, {
+        style: 'currency',
+        currency,
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      });
+      currencyCache.set(currency, fmt);
+    } catch {
+      return `${formatNumber(amount, undefined, 2)} ${currency}`;
+    }
+  }
+  return fmt.format(amount);
+}
+
+/** Format a YYYY-MM calendar key as a short month + year label (e.g. "Nov 2026"). */
+export function formatMonthKey(year: number, month: number): string {
+  return monthFmt.format(new Date(Date.UTC(year, month - 1, 15)));
+}
+
+/** Format a Tesla software-update timestamp (ISO or epoch string); falls back to raw string. */
+export function formatTeslaTimestamp(raw: string | null | undefined): string {
+  if (!raw) return MISSING;
+  const trimmed = raw.trim();
+  if (!trimmed) return MISSING;
+  const ms = Date.parse(trimmed);
+  if (Number.isFinite(ms)) return dateTimeFmt.format(new Date(ms));
+  const num = Number(trimmed);
+  if (Number.isFinite(num) && num > 1_000_000_000) {
+    const epochMs = num > 1e12 ? num : num * 1000;
+    return dateTimeFmt.format(new Date(epochMs));
+  }
+  return trimmed;
 }

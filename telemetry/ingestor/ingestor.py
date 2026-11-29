@@ -55,8 +55,9 @@ ENDED_CHARGE_STATES = {
     "detailedchargestatedisconnected",
     "detailedchargestatenopower",
 }
-DRIVE_GEARS = {"d", "r", "n", "drive", "reverse", "neutral", "shiftdrive", "shiftreverse", "shiftneutral"}
-PARK_GEARS = {"p", "park", "shiftpark", "shiftrangepark"}
+DRIVE_GEARS = {"d", "r", "n", "drive", "reverse", "neutral", "shiftdrive", "shiftreverse", "shiftneutral",
+               "shiftstated", "shiftstater", "shiftstaten"}
+PARK_GEARS = {"p", "park", "shiftpark", "shiftrangepark", "shiftstatep"}
 
 # Location-like signals are stored in value_text as compact JSON {"latitude":..,"longitude":..}.
 LOCATION_SIGNALS = {"Location", "DestinationLocation"}
@@ -71,10 +72,61 @@ NAV_SIGNALS = {
 }
 
 # Columns added after the first schema. Each is nullable, so rows that predate it stay valid.
+# Hidden accumulators (trips.outside_temp_*, charges.power_*) feed the values derived at close and
+# are not exposed by the API.
 COLUMN_MIGRATIONS = (
     ("trips", "dest_name", "TEXT"),
     ("trips", "dest_lat", "REAL"),
     ("trips", "dest_lon", "REAL"),
+    ("trips", "start_energy_kwh", "REAL"),
+    ("trips", "end_energy_kwh", "REAL"),
+    ("trips", "energy_used_kwh", "REAL"),
+    ("trips", "wh_per_km", "REAL"),
+    ("trips", "avg_speed_kmh", "REAL"),
+    ("trips", "outside_temp_sum", "REAL"),
+    ("trips", "outside_temp_count", "INTEGER"),
+    ("trips", "avg_outside_temp_c", "REAL"),
+    # charger_class is derived from telemetry only: supercharger | dc | ac. Splitting AC into
+    # home / other depends on the owner's home location, a dashboard setting, so the dashboard
+    # does it on read.
+    ("charges", "charger_class", "TEXT"),
+    ("charges", "fast_charger_type", "TEXT"),
+    ("charges", "cable_type", "TEXT"),
+    ("charges", "avg_power_kw", "REAL"),
+    ("charges", "power_sum", "REAL"),
+    ("charges", "power_count", "INTEGER"),
+    ("charges", "peak_voltage_v", "REAL"),
+    ("charges", "pack_voltage_v", "REAL"),
+    ("charges", "pack_current_a", "REAL"),
+    ("charges", "charge_amps", "REAL"),
+    ("charges", "phases", "INTEGER"),
+)
+
+# Battery health snapshot: one row per UTC day, kept from the highest-SOC sample of the day
+# (>= BATTERY_SNAPSHOT_MIN_SOC) so the "range at 100 %" estimate is not skewed by low-pack samples.
+BATTERY_SNAPSHOT_MIN_SOC = 50.0
+BATTERY_SNAPSHOT_SIGNALS = {"Soc", "BatteryLevel", "RatedRange", "EstBatteryRange", "EnergyRemaining",
+                            "NominalFullPackEnergyKwh"}
+# Per-session charge details tracked while a charge is open (see update_charge_metrics).
+CHARGE_METRIC_SIGNALS = {
+    "ACChargingPower", "DCChargingPower", "ACChargingEnergyIn", "DCChargingEnergyIn", "FastChargerPresent",
+    "FastChargerType", "ChargingCableType", "ChargerVoltage", "PackVoltage", "PackCurrent", "ChargeAmps",
+    "ChargerPhases",
+}
+# Minimum distance for a trustworthy Wh/km (very short trips are dominated by standby consumption).
+MIN_WH_PER_KM_DISTANCE_KM = 0.5
+
+TRIP_API_COLUMNS = (
+    "id", "vin", "started_at", "ended_at", "start_lat", "start_lon", "end_lat", "end_lon",
+    "start_odometer_km", "end_odometer_km", "distance_km", "start_soc", "end_soc",
+    "max_speed_kmh", "avg_speed_kmh", "energy_used_kwh", "wh_per_km", "avg_outside_temp_c",
+    "dest_name", "dest_lat", "dest_lon", "status",
+)
+CHARGE_API_COLUMNS = (
+    "id", "vin", "started_at", "ended_at", "start_soc", "end_soc", "energy_added_kwh",
+    "max_power_kw", "avg_power_kw", "charger_type", "charger_class", "fast_charger_type",
+    "cable_type", "peak_voltage_v", "pack_voltage_v", "pack_current_a", "charge_amps", "phases",
+    "lat", "lon", "status",
 )
 
 _db_lock = threading.Lock()
@@ -314,6 +366,35 @@ def connect_db() -> sqlite3.Connection:
             updated_at TEXT NOT NULL,
             PRIMARY KEY (vin, signal_name)
         );
+
+        CREATE TABLE IF NOT EXISTS alerts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            vin TEXT NOT NULL,
+            name TEXT NOT NULL,
+            audiences TEXT,
+            started_at TEXT NOT NULL,
+            ended_at TEXT,
+            first_seen_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE (vin, name, started_at)
+        );
+        CREATE INDEX IF NOT EXISTS idx_alerts_vin_started ON alerts (vin, started_at);
+
+        CREATE TABLE IF NOT EXISTS battery_days (
+            vin TEXT NOT NULL,
+            day TEXT NOT NULL,
+            ts TEXT NOT NULL,
+            soc REAL,
+            range_km REAL,
+            rated_range_km REAL,
+            range_at_100_km REAL,
+            energy_remaining_kwh REAL,
+            nominal_full_pack_kwh REAL,
+            module_temp_min_c REAL,
+            module_temp_max_c REAL,
+            battery_heater_on INTEGER,
+            PRIMARY KEY (vin, day)
+        );
         """
     )
     migrate_schema(conn)
@@ -386,16 +467,29 @@ def start_trip(vin: str, ts: datetime) -> None:
     lat, lon = latest_location(vin)
     odo = miles_to_km(latest_num(vin, "Odometer"))
     soc = latest_num(vin, "Soc", "BatteryLevel")
+    energy = latest_num(vin, "EnergyRemaining")
     db().execute(
         """
         INSERT INTO trips (
             vin, started_at, start_lat, start_lon, start_odometer_km, start_soc,
-            max_speed_kmh, status
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'open')
+            start_energy_kwh, max_speed_kmh, status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 0.0, 'open')
         """,
-        (vin, iso(ts), lat, lon, odo, soc, 0.0),
+        (vin, iso(ts), lat, lon, odo, soc, energy),
     )
     LOG.info("trip started vin=%s at=%s", vin, iso(ts))
+
+
+def trip_energy_used(start_soc, end_soc, start_energy, end_energy, nominal_pack) -> float | None:
+    """Energy a trip used, in kWh. Preferred: EnergyRemaining delta. Fallback: SOC delta times the
+    nominal full pack energy (NominalFullPackEnergyKwh: firmware 2026.32+ per vehicle_data.proto
+    field 263, may not be reported by older firmware). None when neither is known, so the API
+    reports "no value" instead of a guess."""
+    if start_energy is not None and end_energy is not None and end_energy <= start_energy:
+        return round(start_energy - end_energy, 4)
+    if start_soc is not None and end_soc is not None and nominal_pack and end_soc <= start_soc:
+        return round((start_soc - end_soc) / 100.0 * nominal_pack, 4)
+    return None
 
 
 def finish_trip(vin: str, ts: datetime) -> None:
@@ -405,36 +499,54 @@ def finish_trip(vin: str, ts: datetime) -> None:
     lat, lon = latest_location(vin)
     odo = miles_to_km(latest_num(vin, "Odometer"))
     soc = latest_num(vin, "Soc", "BatteryLevel")
+    energy = latest_num(vin, "EnergyRemaining")
     start_odo = trip["start_odometer_km"]
     distance = None
     if odo is not None and start_odo is not None and odo >= start_odo:
         distance = round(odo - start_odo, 3)
+
+    energy_used = trip_energy_used(
+        trip["start_soc"], soc, trip["start_energy_kwh"], energy, latest_num(vin, "NominalFullPackEnergyKwh")
+    )
+    wh_per_km = None
+    if energy_used is not None and distance is not None and distance >= MIN_WH_PER_KM_DISTANCE_KM:
+        wh_per_km = round(energy_used * 1000.0 / distance, 1)
+    avg_speed = None
+    started = parse_ts(trip["started_at"])
+    hours = (ts - started).total_seconds() / 3600.0
+    if distance is not None and distance > 0 and hours > 0:
+        avg_speed = round(distance / hours, 2)
+    temp_sum, temp_count = trip["outside_temp_sum"], trip["outside_temp_count"]
+    avg_temp = round(temp_sum / temp_count, 1) if temp_sum is not None and temp_count else None
+
     db().execute(
         """
         UPDATE trips SET ended_at=?, end_lat=?, end_lon=?, end_odometer_km=?,
-            distance_km=?, end_soc=?, status='closed'
+            distance_km=?, end_soc=?, end_energy_kwh=?, energy_used_kwh=?, wh_per_km=?,
+            avg_speed_kmh=?, avg_outside_temp_c=?, status='closed'
         WHERE id=?
         """,
-        (iso(ts), lat, lon, odo, distance, soc, trip["id"]),
+        (
+            iso(ts), lat, lon, odo, distance, soc, energy, energy_used, wh_per_km, avg_speed, avg_temp,
+            trip["id"],
+        ),
     )
-    LOG.info("trip ended vin=%s id=%s distance_km=%s", vin, trip["id"], distance)
+    LOG.info(
+        "trip ended vin=%s id=%s distance_km=%s energy_kwh=%s", vin, trip["id"], distance, energy_used
+    )
 
 
 def maybe_start_or_extend_trip(vin: str, ts: datetime, speed_mph: float | None, gear: str | None) -> None:
-    moving = (speed_mph is not None and speed_mph > STOP_SPEED_MPH) or (
-        gear is not None and normalize_state(gear) in DRIVE_GEARS
+    gear_state = normalize_state(gear) if gear is not None else None
+    parked = gear_state in PARK_GEARS
+    # Park wins over a stale VehicleSpeed reading (speed is only refreshed every few seconds).
+    moving = not parked and (
+        (speed_mph is not None and speed_mph > STOP_SPEED_MPH) or gear_state in DRIVE_GEARS
     )
-    parked = gear is not None and normalize_state(gear) in PARK_GEARS
     stopped = speed_mph is not None and speed_mph <= STOP_SPEED_MPH
     if moving:
         start_trip(vin, ts)
-        db().execute(
-            "UPDATE vehicle_latest SET value_text=?, value_num=?, updated_at=? "
-            "WHERE vin=? AND signal_name=?",
-            (iso(ts), time.time(), iso(ts), vin, "_trip_last_motion"),
-        )
-        # Use upsert helper path
-        upsert_latest(vin, "_trip_last_motion", iso(ts), time.time(), ts)
+        upsert_latest(vin, "_trip_last_motion", iso(ts), ts.timestamp(), ts)
         return
     trip = open_trip(vin)
     if not trip:
@@ -444,14 +556,15 @@ def maybe_start_or_extend_trip(vin: str, ts: datetime, speed_mph: float | None, 
             "SELECT value_num FROM vehicle_latest WHERE vin=? AND signal_name='_trip_last_motion'",
             (vin,),
         ).fetchone()
-        last_ts = float(last["value_num"]) if last and last["value_num"] is not None else time.mktime(
-            datetime.fromisoformat(trip["started_at"].replace("Z", "+00:00")).timetuple()
-        )
-        if parked or (time.time() - last_ts) >= TRIP_IDLE_SECONDS:
+        last_ts = float(last["value_num"]) if last and last["value_num"] is not None else parse_ts(
+            trip["started_at"]
+        ).timestamp()
+        if parked or (ts.timestamp() - last_ts) >= TRIP_IDLE_SECONDS:
             finish_trip(vin, ts)
 
 
 def update_trip_metrics(vin: str, speed_mph: float | None) -> None:
+    """VehicleSpeed is in mph (Fleet Telemetry docs); max_speed_kmh is the metric conversion."""
     trip = open_trip(vin)
     if not trip or speed_mph is None:
         return
@@ -461,6 +574,20 @@ def update_trip_metrics(vin: str, speed_mph: float | None) -> None:
     current = trip["max_speed_kmh"] or 0.0
     if kmh > current:
         db().execute("UPDATE trips SET max_speed_kmh=? WHERE id=?", (round(kmh, 2), trip["id"]))
+
+
+def update_trip_climate(vin: str, outside_temp_c: float | None) -> None:
+    """Accumulate OutsideTemp samples while a trip is open; averaged into avg_outside_temp_c at close."""
+    if outside_temp_c is None:
+        return
+    trip = open_trip(vin)
+    if not trip:
+        return
+    db().execute(
+        "UPDATE trips SET outside_temp_sum=COALESCE(outside_temp_sum, 0) + ?, "
+        "outside_temp_count=COALESCE(outside_temp_count, 0) + 1 WHERE id=?",
+        (outside_temp_c, trip["id"]),
+    )
 
 
 def update_trip_destination(vin: str, signal: str, text: str) -> None:
@@ -490,12 +617,31 @@ def start_charge(vin: str, ts: datetime) -> None:
         """
         INSERT INTO charges (
             vin, started_at, start_soc, energy_added_kwh, max_power_kw, charger_type,
-            lat, lon, status
-        ) VALUES (?, ?, ?, 0, 0, NULL, ?, ?, 'open')
+            power_sum, power_count, lat, lon, status
+        ) VALUES (?, ?, ?, 0, 0, NULL, 0, 0, ?, ?, 'open')
         """,
         (vin, iso(ts), soc, lat, lon),
     )
     LOG.info("charge started vin=%s at=%s", vin, iso(ts))
+
+
+def strip_enum_prefix(value: str, *prefixes: str) -> str:
+    """'FastChargerSupercharger' -> 'Supercharger', 'CableTypeIEC' -> 'IEC'."""
+    for prefix in prefixes:
+        if value.startswith(prefix):
+            return value[len(prefix):]
+    return value
+
+
+def classify_charger(charger_type: str | None, fast_charger_type: str | None) -> str | None:
+    """supercharger | dc | ac from telemetry only (home vs. other AC is the dashboard's call)."""
+    if fast_charger_type and fast_charger_type.lower() == "supercharger":
+        return "supercharger"
+    if charger_type == "dc" or (fast_charger_type and fast_charger_type.lower() not in {"unknown", "sna"}):
+        return "dc"
+    if charger_type == "ac":
+        return "ac"
+    return None
 
 
 def finish_charge(vin: str, ts: datetime) -> None:
@@ -503,40 +649,70 @@ def finish_charge(vin: str, ts: datetime) -> None:
     if not charge:
         return
     soc = latest_num(vin, "Soc", "BatteryLevel")
+    power_sum, power_count = charge["power_sum"], charge["power_count"]
+    avg_power = round(power_sum / power_count, 3) if power_sum is not None and power_count else None
+    charger_class = classify_charger(charge["charger_type"], charge["fast_charger_type"])
     db().execute(
-        "UPDATE charges SET ended_at=?, end_soc=?, status='closed' WHERE id=?",
-        (iso(ts), soc, charge["id"]),
+        """
+        UPDATE charges SET ended_at=?, end_soc=?, avg_power_kw=?, charger_class=?, status='closed'
+        WHERE id=?
+        """,
+        (iso(ts), soc, avg_power, charger_class, charge["id"]),
     )
-    LOG.info("charge ended vin=%s id=%s energy=%s", vin, charge["id"], charge["energy_added_kwh"])
+    LOG.info(
+        "charge ended vin=%s id=%s energy=%s class=%s",
+        vin,
+        charge["id"],
+        charge["energy_added_kwh"],
+        charger_class,
+    )
 
 
-def update_charge_metrics(vin: str, signal: str, number: float | None) -> None:
+def update_charge_metrics(vin: str, signal: str, number: float | None, text: str | None = None) -> None:
     charge = open_charge(vin)
-    if not charge or number is None:
+    if not charge:
         return
-    if signal in {"ACChargingPower", "DCChargingPower"}:
-        current = charge["max_power_kw"] or 0.0
-        if number > current:
-            charger_type = "dc" if signal == "DCChargingPower" and number > 0 else (charge["charger_type"] or "ac")
-            if signal == "DCChargingPower" and number > 1:
-                charger_type = "dc"
-            elif signal == "ACChargingPower" and number > 0 and charger_type != "dc":
-                charger_type = "ac"
+    cid = charge["id"]
+    if signal in {"ACChargingPower", "DCChargingPower"} and number is not None:
+        charger_type = charge["charger_type"]
+        if signal == "DCChargingPower" and number > 1:
+            charger_type = "dc"
+        elif signal == "ACChargingPower" and number > 0 and charger_type != "dc":
+            charger_type = "ac"
+        if number > 0:
             db().execute(
-                "UPDATE charges SET max_power_kw=?, charger_type=? WHERE id=?",
-                (round(number, 3), charger_type, charge["id"]),
+                "UPDATE charges SET max_power_kw=?, charger_type=?, "
+                "power_sum=COALESCE(power_sum, 0) + ?, power_count=COALESCE(power_count, 0) + 1 WHERE id=?",
+                (max(charge["max_power_kw"] or 0.0, round(number, 3)), charger_type, number, cid),
             )
-    if signal in {"ACChargingEnergyIn", "DCChargingEnergyIn"}:
-        current = charge["energy_added_kwh"] or 0.0
-        if number > current:
+        elif charger_type != charge["charger_type"]:
+            db().execute("UPDATE charges SET charger_type=? WHERE id=?", (charger_type, cid))
+    elif signal in {"ACChargingEnergyIn", "DCChargingEnergyIn"} and number is not None:
+        if number > (charge["energy_added_kwh"] or 0.0):
             charger_type = "dc" if signal.startswith("DC") else (charge["charger_type"] or "ac")
             db().execute(
                 "UPDATE charges SET energy_added_kwh=?, charger_type=? WHERE id=?",
-                (round(number, 4), charger_type, charge["id"]),
+                (round(number, 4), charger_type, cid),
             )
-    if signal == "FastChargerPresent":
-        if number:
-            db().execute("UPDATE charges SET charger_type='dc' WHERE id=?", (charge["id"],))
+    elif signal == "FastChargerPresent" and (number or (text and text.strip().lower() == "true")):
+        db().execute("UPDATE charges SET charger_type='dc' WHERE id=?", (cid,))
+    elif signal == "FastChargerType" and text:
+        db().execute("UPDATE charges SET fast_charger_type=? WHERE id=?", (text, cid))
+    elif signal == "ChargingCableType" and text:
+        db().execute("UPDATE charges SET cable_type=? WHERE id=?", (text, cid))
+    elif signal == "ChargerVoltage" and number is not None:
+        db().execute(
+            "UPDATE charges SET peak_voltage_v=MAX(COALESCE(peak_voltage_v, 0), ?) WHERE id=?",
+            (round(number, 1), cid),
+        )
+    elif signal == "PackVoltage" and number is not None:
+        db().execute("UPDATE charges SET pack_voltage_v=? WHERE id=?", (round(number, 1), cid))
+    elif signal == "PackCurrent" and number is not None:
+        db().execute("UPDATE charges SET pack_current_a=? WHERE id=?", (round(number, 1), cid))
+    elif signal == "ChargeAmps" and number is not None:
+        db().execute("UPDATE charges SET charge_amps=? WHERE id=?", (round(number, 1), cid))
+    elif signal == "ChargerPhases" and number is not None:
+        db().execute("UPDATE charges SET phases=? WHERE id=?", (int(number), cid))
 
 
 def upsert_latest(vin: str, signal: str, text: str, number: float | None, ts: datetime) -> None:
@@ -568,6 +744,8 @@ def store_event(vin: str, signal: str, value: Any, ts: datetime, raw: Any) -> No
         text = "" if invalid else to_text(value)
         if signal == "DestinationName":
             text = text.strip()
+        elif signal in {"FastChargerType", "ChargingCableType"} and text:
+            text = strip_enum_prefix(text, "FastCharger", "CableType")
     raw_json = json.dumps(raw, ensure_ascii=False, default=str) if raw is not None else None
     db().execute(
         """
@@ -587,6 +765,8 @@ def store_event(vin: str, signal: str, value: Any, ts: datetime, raw: Any) -> No
         maybe_start_or_extend_trip(vin, ts, speed if signal == "VehicleSpeed" else latest_num(vin, "VehicleSpeed"), gear)
         if signal == "VehicleSpeed":
             update_trip_metrics(vin, number)
+    elif signal == "OutsideTemp":
+        update_trip_climate(vin, number)
 
     if signal in {"ChargeState", "DetailedChargeState"}:
         state = normalize_state(value)
@@ -595,10 +775,52 @@ def store_event(vin: str, signal: str, value: Any, ts: datetime, raw: Any) -> No
         elif state in ENDED_CHARGE_STATES:
             finish_charge(vin, ts)
 
-    if signal in {"ACChargingPower", "DCChargingPower", "ACChargingEnergyIn", "DCChargingEnergyIn", "FastChargerPresent"}:
+    if signal in CHARGE_METRIC_SIGNALS:
         if number is not None and signal.endswith("Power") and number > 1 and not open_charge(vin):
             start_charge(vin, ts)
-        update_charge_metrics(vin, signal, number)
+        update_charge_metrics(vin, signal, number, text or None)
+
+    if signal in BATTERY_SNAPSHOT_SIGNALS:
+        maybe_snapshot_battery(vin, ts)
+
+
+def maybe_snapshot_battery(vin: str, ts: datetime) -> None:
+    """Keep one battery health sample per UTC day: the highest-SOC sample of the day, as long as
+    SOC >= BATTERY_SNAPSHOT_MIN_SOC. range_at_100_km = rated range (else estimated range) / SOC."""
+    soc = latest_num(vin, "Soc", "BatteryLevel")
+    if soc is None or soc < BATTERY_SNAPSHOT_MIN_SOC or soc > 100:
+        return
+    rated_mi, est_mi = latest_num(vin, "RatedRange"), latest_num(vin, "EstBatteryRange")
+    rated_km, est_km = miles_to_km(rated_mi), miles_to_km(est_mi)
+    range_km = rated_km if rated_km is not None else est_km
+    if range_km is None:
+        return
+    heater_text = latest_text(vin, "BatteryHeaterOn")
+    heater = None if heater_text is None else heater_text.strip().lower() == "true"
+    db().execute(
+        """
+        INSERT INTO battery_days (
+            vin, day, ts, soc, range_km, rated_range_km, range_at_100_km, energy_remaining_kwh,
+            nominal_full_pack_kwh, module_temp_min_c, module_temp_max_c, battery_heater_on
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(vin, day) DO UPDATE SET
+            ts=excluded.ts, soc=excluded.soc, range_km=excluded.range_km,
+            rated_range_km=excluded.rated_range_km, range_at_100_km=excluded.range_at_100_km,
+            energy_remaining_kwh=excluded.energy_remaining_kwh,
+            nominal_full_pack_kwh=excluded.nominal_full_pack_kwh,
+            module_temp_min_c=excluded.module_temp_min_c, module_temp_max_c=excluded.module_temp_max_c,
+            battery_heater_on=excluded.battery_heater_on
+        WHERE excluded.soc >= battery_days.soc
+        """,
+        (
+            vin, ts.astimezone(timezone.utc).strftime("%Y-%m-%d"), iso(ts), round(soc, 1),
+            None if est_km is None else round(est_km, 1), None if rated_km is None else round(rated_km, 1),
+            round(range_km / (soc / 100.0), 1), latest_num(vin, "EnergyRemaining"),
+            latest_num(vin, "NominalFullPackEnergyKwh"), latest_num(vin, "ModuleTempMin"),
+            latest_num(vin, "ModuleTempMax"),
+            None if heater is None else int(heater),
+        ),
+    )
 
 
 def handle_connectivity(vin: str, payload: Any, ts: datetime) -> None:
@@ -607,6 +829,51 @@ def handle_connectivity(vin: str, payload: Any, ts: datetime) -> None:
 
 def handle_alert_or_error(vin: str, kind: str, name: str, payload: Any, ts: datetime) -> None:
     store_event(vin, f"{kind}:{name}", payload, ts, payload)
+
+def store_alerts(vin: str, name: str, payload: Any, seen_at: datetime) -> int:
+    """Ingest a `alerts/{name}/current` (object) or `alerts/{name}/history` (array) MQTT record.
+
+    fleet-telemetry publishes each alert as {"StartedAt": RFC3339, "EndedAt": RFC3339 (only once
+    ended), "Audiences": ["Customer", ...] | null}. A row is keyed by (vin, name, started_at) so the
+    history record and later current records converge; an alert is active while ended_at IS NULL.
+    Returns the number of rows written.
+    """
+    items = payload if isinstance(payload, list) else [payload]
+    written = 0
+    for item in items:
+        if not isinstance(item, dict) or not item.get("StartedAt"):
+            continue
+        try:
+            started = parse_ts(item["StartedAt"])
+        except (ValueError, OverflowError, OSError):
+            continue
+        ended = None
+        if item.get("EndedAt"):
+            try:
+                ended = parse_ts(item["EndedAt"])
+            except (ValueError, OverflowError, OSError):
+                ended = None
+        audiences = item.get("Audiences")
+        audiences_json = None
+        if isinstance(audiences, list):
+            audiences_json = json.dumps([str(a) for a in audiences], separators=(",", ":"))
+        db().execute(
+            """
+            INSERT INTO alerts (vin, name, audiences, started_at, ended_at, first_seen_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(vin, name, started_at) DO UPDATE SET
+                audiences=COALESCE(excluded.audiences, alerts.audiences),
+                ended_at=COALESCE(excluded.ended_at, alerts.ended_at),
+                updated_at=excluded.updated_at
+            """,
+            (
+                vin, name, audiences_json, iso(started), None if ended is None else iso(ended),
+                iso(seen_at), iso(seen_at),
+            ),
+        )
+        written += 1
+    return written
+
 
 
 def on_message(_client: mqtt.Client, _userdata: Any, msg: mqtt.MQTTMessage) -> None:
@@ -644,7 +911,8 @@ def on_message(_client: mqtt.Client, _userdata: Any, msg: mqtt.MQTTMessage) -> N
             elif parts[2] == "connectivity":
                 handle_connectivity(vin, payload, ts)
             elif parts[2] == "alerts" and len(parts) >= 4:
-                handle_alert_or_error(vin, "alert", parts[3], payload, ts)
+                # {base}/{vin}/alerts/{name}/current (object) | /history (array of objects)
+                store_alerts(vin, parts[3], payload, utcnow())
             elif parts[2] == "errors" and len(parts) >= 4:
                 handle_alert_or_error(vin, "error", parts[3], payload, ts)
             else:
@@ -740,16 +1008,42 @@ class ApiHandler(BaseHTTPRequestHandler):
                     )
                 if path == "/trips":
                     rows = db().execute(
-                        "SELECT * FROM trips WHERE vin=? ORDER BY started_at DESC LIMIT ?",
+                        f"SELECT {', '.join(TRIP_API_COLUMNS)} FROM trips WHERE vin=? ORDER BY started_at DESC LIMIT ?",
                         (vin, limit),
                     ).fetchall()
                     return self._send(200, {"vin": vin, "trips": [row_to_dict(r) for r in rows]})
                 if path == "/charges":
                     rows = db().execute(
-                        "SELECT * FROM charges WHERE vin=? ORDER BY started_at DESC LIMIT ?",
+                        f"SELECT {', '.join(CHARGE_API_COLUMNS)} FROM charges WHERE vin=? ORDER BY started_at DESC LIMIT ?",
                         (vin, limit),
                     ).fetchall()
                     return self._send(200, {"vin": vin, "charges": [row_to_dict(r) for r in rows]})
+                if path == "/alerts":
+                    # Newest first; an alert is active while ended_at is NULL.
+                    rows = db().execute(
+                        "SELECT id, name, audiences, started_at, ended_at FROM alerts WHERE vin=? "
+                        "ORDER BY started_at DESC, id DESC LIMIT ?",
+                        (vin, limit),
+                    ).fetchall()
+                    alerts = []
+                    for r in rows:
+                        d = row_to_dict(r)
+                        try:
+                            d["audiences"] = json.loads(d["audiences"]) if d["audiences"] else None
+                        except json.JSONDecodeError:
+                            d["audiences"] = None
+                        d["status"] = "ended" if d["ended_at"] else "active"
+                        alerts.append(d)
+                    return self._send(200, {"vin": vin, "alerts": alerts})
+                if path == "/battery":
+                    # One battery health sample per day (highest SOC of the day), newest first.
+                    rows = db().execute(
+                        "SELECT ts, soc, range_km, rated_range_km, range_at_100_km, energy_remaining_kwh, "
+                        "nominal_full_pack_kwh, module_temp_min_c, module_temp_max_c, battery_heater_on "
+                        "FROM battery_days WHERE vin=? ORDER BY day DESC LIMIT ?",
+                        (vin, self._limit(params, default=365, max_n=3650)),
+                    ).fetchall()
+                    return self._send(200, {"vin": vin, "days": [row_to_dict(r) for r in rows]})
                 if path == "/latest":
                     rows = db().execute(
                         "SELECT signal_name, value_text, value_num, updated_at FROM vehicle_latest "

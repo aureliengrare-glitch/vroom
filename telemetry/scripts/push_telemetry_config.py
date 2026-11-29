@@ -86,6 +86,64 @@ def main() -> int:
         "MilesToArrival": interval(30),
         "ExpectedEnergyPercentAtTripArrival": interval(60),
         "RouteTrafficMinutesDelay": interval(60),
+        # --- Tires (firmware 2024.44.32+ for minimum_delta). Pressures are in bar; the soft/hard
+        # warning fields carry a TireLocation message (one boolean per corner). ---
+        "TpmsPressureFl": {"interval_seconds": 600, "minimum_delta": 0.05},
+        "TpmsPressureFr": {"interval_seconds": 600, "minimum_delta": 0.05},
+        "TpmsPressureRl": {"interval_seconds": 600, "minimum_delta": 0.05},
+        "TpmsPressureRr": {"interval_seconds": 600, "minimum_delta": 0.05},
+        "TpmsSoftWarnings": interval(600),
+        "TpmsHardWarnings": interval(600),
+        # --- Security. DoorState is a Doors message (DriverFront, DriverRear, PassengerFront,
+        # PassengerRear, TrunkFront = frunk, TrunkRear = trunk); windows are WindowState enums
+        # (Closed | PartiallyOpen | Opened). Note: PassengerFront/DriverRear are swapped on
+        # firmware before 2024.44.32. ---
+        "DoorState": interval(60),
+        "FdWindow": interval(60),
+        "FpWindow": interval(60),
+        "RdWindow": interval(60),
+        "RpWindow": interval(60),
+        "ChargePortDoorOpen": interval(120),
+        # --- Detailed charging. ChargerVoltage is noisy: minimum_delta 1 V. FastChargerType
+        # (FastCharger enum: Supercharger, CHAdeMO, Combo = CCS, ...) and ChargingCableType
+        # (CableType enum) are plain strings over MQTT. ---
+        "ChargerVoltage": {"interval_seconds": 30, "minimum_delta": 1},
+        "ChargeAmps": interval(30),
+        "ChargerPhases": interval(120),
+        "PackVoltage": {"interval_seconds": 30, "minimum_delta": 1},
+        "PackCurrent": {"interval_seconds": 30, "minimum_delta": 0.5},
+        "FastChargerType": interval(60),
+        "ChargingCableType": interval(60),
+        "EstimatedHoursToChargeTermination": interval(120),
+        # --- Battery health. NominalFullPackEnergyKwh (field 263) requires firmware 2026.32+
+        # per teslamotors/fleet-telemetry vehicle_data.proto (device client 1.3.0); may not be
+        # reported by older vehicles/firmware (the UI shows an empty state when absent).
+        # EnergyRemaining is kWh, RatedRange miles, ModuleTemp* thermistor °C. ---
+        "NominalFullPackEnergyKwh": interval(3600),
+        "EnergyRemaining": interval(120),
+        "RatedRange": interval(120),
+        "ModuleTempMin": interval(120),
+        "ModuleTempMax": interval(120),
+        "BatteryHeaterOn": interval(120),
+        # --- Climate. HvacPower (Off | On | Precondition | OverheatProtect), ClimateKeeperMode
+        # (Off | On = keep | Dog | Party = Camp), CabinOverheatProtectionMode, DefrostMode. ---
+        "HvacPower": interval(60),
+        "HvacACEnabled": interval(60),
+        "ClimateKeeperMode": interval(60),
+        "CabinOverheatProtectionMode": interval(120),
+        "DefrostMode": interval(120),
+        # --- Software updates. SoftwareUpdateAvailable (266) and SoftwareUpdateInProgress (267)
+        # require firmware 2026.32+ per vehicle_data.proto (device client 1.3.0); remaining
+        # SoftwareUpdate* fields (216-220) are 2024.44.25/2024.45.25+. UI degrades cleanly if absent. ---
+        "SoftwareUpdateAvailable": interval(600),
+        "SoftwareUpdateVersion": interval(3600),
+        "SoftwareUpdateInProgress": interval(600),
+        "SoftwareUpdateDownloadPercentComplete": {"interval_seconds": 120, "minimum_delta": 1},
+        "SoftwareUpdateInstallationPercentComplete": {"interval_seconds": 120, "minimum_delta": 1},
+        "SoftwareUpdateScheduledStartTime": interval(3600),
+        "SoftwareUpdateExpectedDurationMinutes": interval(3600),
+        # Name given to the car in the Tesla app (shown in the dashboard header).
+        "VehicleName": interval(3600),
     }
     payload = {
         "vins": [vin],
@@ -94,7 +152,9 @@ def main() -> int:
             "port": port,
             "ca": ca,
             "fields": fields,
-            "alert_types": ["service"],
+            # Alerts are not fields: the vehicle streams them as the separate `alerts` record type
+            # (dispatched to MQTT by the server config). Only these audiences are streamed.
+            "alert_types": ["customer", "service"],
             "exp": int(time.time()) + exp_days * 86400,
         },
     }

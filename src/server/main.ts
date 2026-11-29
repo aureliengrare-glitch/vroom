@@ -8,6 +8,7 @@ import { SimpleWebAuthnService } from './auth/webauthn.ts';
 import { type Config, ConfigError, loadConfig } from './config.ts';
 import { createLogger } from './logger.ts';
 import { FetchUpstreamClient } from './proxy/upstream.ts';
+import { SqliteSettingsStore } from './settings/store.ts';
 
 function main(): void {
   let config: Config;
@@ -26,12 +27,15 @@ function main(): void {
     logger.warn('ALLOW_PUBLIC_BIND=1: listening on a non-private address', { host: config.host });
   }
   const now = Date.now;
-  const store = new SqliteAuthStore(openAuthDatabase(config.dataDir));
+  const db = openAuthDatabase(config.dataDir);
+  const store = new SqliteAuthStore(db);
+  const settings = new SqliteSettingsStore(db);
 
   const app = createApp({
     config,
     logger,
     store,
+    settings,
     setupPairing: new SetupPairingService({ store, now }),
     sessions: new SessionManager({
       store,

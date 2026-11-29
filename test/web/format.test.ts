@@ -2,10 +2,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { DEFAULT_LOCALE, DEFAULT_TIME_ZONE } from '../../src/shared/brand.ts';
 import {
   configureFormat,
+  formatCurrency,
   formatDateTime,
   formatDuration,
+  formatMonthKey,
   formatNumber,
   formatRelative,
+  formatTeslaTimestamp,
   MISSING,
 } from '../../src/web/lib/format.ts';
 
@@ -50,5 +53,14 @@ describe('format (en-US, UTC by default)', () => {
     expect(formatNumber(17.5, '°C', 1)).toBe('17,5 °C');
     // Winter (CET = UTC+1): 2025-01-15T08:03:00Z -> 09:03
     expect(formatDateTime('2025-01-15T08:03:00Z')).toContain('09:03');
+  });
+
+  it('formats currency, month keys, and Tesla update timestamps', () => {
+    expect(formatCurrency(12.5, 'EUR')).toContain('12.50');
+    expect(formatCurrency(null, 'EUR')).toBe(MISSING);
+    expect(formatMonthKey(2025, 1)).toContain('2025');
+    expect(formatTeslaTimestamp('2025-01-16T02:00:00Z')).toContain('02:00');
+    expect(formatTeslaTimestamp('not-a-date')).toBe('not-a-date');
+    expect(formatTeslaTimestamp(null)).toBe(MISSING);
   });
 });

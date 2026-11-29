@@ -1,0 +1,21 @@
+{
+  "vin": "5YJ0000000M0CK000",
+  "alerts": [
+    {
+      "id": 4, "name": "TirePressureLow", "audiences": ["Customer"],
+      "started_at": "2025-01-15T07:10:00Z", "ended_at": null, "status": "active"
+    },
+    {
+      "id": 3, "name": "LowWasherFluid", "audiences": ["Customer"],
+      "started_at": "2025-01-02T09:00:00Z", "ended_at": "2025-01-06T18:30:00Z", "status": "ended"
+    },
+    {
+      "id": 2, "name": "ChargePortDoorOpen", "audiences": ["Customer"],
+      "started_at": "2024-12-28T22:15:00Z", "ended_at": "2024-12-29T06:05:00Z", "status": "ended"
+    },
+    {
+      "id": 1, "name": "VehicleNeedsService", "audiences": ["Service"],
+      "started_at": "2024-12-20T08:00:00Z", "ended_at": "2024-12-22T10:00:00Z", "status": "ended"
+    }
+  ]
+}
