@@ -34,25 +34,11 @@ def require(name: str) -> str:
     return value
 
 
-def main() -> int:
-    vin = require("TESLA_VIN")
-    if len(vin) != 17:
-        print("ERROR: TESLA_VIN must be 17 characters", file=sys.stderr)
-        return 2
-    domain = require("TESLA_DOMAIN")
-    ca_path = Path(require("TESLA_TELEMETRY_CA"))
-    tokens_path = Path(require("TESLA_TOKENS_FILE"))
-    proxy = os.environ.get("TESLA_HTTP_PROXY", "https://localhost:4443").rstrip("/")
-    port = int(os.environ.get("TESLA_TELEMETRY_PORT", "8443"))
-    exp_days = int(os.environ.get("TESLA_TELEMETRY_EXP_DAYS", "364"))
-
-    ca = ca_path.read_text().strip() + "\n"
-    access = json.loads(tokens_path.read_text())["access_token"]
-
+def build_fields() -> dict[str, dict]:
     def interval(seconds: int) -> dict:
         return {"interval_seconds": seconds}
 
-    fields = {
+    return {
         "Location": {"interval_seconds": 10, "minimum_delta": 20},
         "VehicleSpeed": interval(10),
         "Gear": interval(5),
@@ -72,7 +58,8 @@ def main() -> int:
         "InsideTemp": interval(120),
         "OutsideTemp": interval(120),
         "Locked": interval(10),
-        "SentryMode": interval(60),
+        # Prompt Aware/Panic detection for Sentry event log & push alerts; only emits on change.
+        "SentryMode": interval(10),
         "Version": interval(3600),
         # Navigation destination. Invalid (no destination) is reported as a null/invalid value;
         # the ingestor stores it as empty. Firmware notes:
@@ -118,9 +105,10 @@ def main() -> int:
         # --- Battery health. NominalFullPackEnergyKwh (field 263) requires firmware 2026.32+
         # per teslamotors/fleet-telemetry vehicle_data.proto (device client 1.3.0); may not be
         # reported by older vehicles/firmware (the UI shows an empty state when absent).
-        # EnergyRemaining is kWh, RatedRange miles, ModuleTemp* thermistor °C. ---
+        # EnergyRemaining is kWh (minimum_delta 0.1 filters tiny noise while keeping parking/trip
+        # drain accurate), RatedRange miles, ModuleTemp* thermistor °C. ---
         "NominalFullPackEnergyKwh": interval(3600),
-        "EnergyRemaining": interval(120),
+        "EnergyRemaining": {"interval_seconds": 120, "minimum_delta": 0.1},
         "RatedRange": interval(120),
         "ModuleTempMin": interval(120),
         "ModuleTempMax": interval(120),
@@ -144,7 +132,30 @@ def main() -> int:
         "SoftwareUpdateExpectedDurationMinutes": interval(3600),
         # Name given to the car in the Tesla app (shown in the dashboard header).
         "VehicleName": interval(3600),
+        # --- Assisted driving (v0.4.0+, fields 258-259, firmware 2025.44.25.5+, HW4).
+        # Long interval + 1 mile minimum_delta: only needed at trip boundaries; UI hides the
+        # feature completely if the vehicle never streams these fields. ---
+        "MilesSinceReset": {"interval_seconds": 600, "minimum_delta": 1},
+        "SelfDrivingMilesSinceReset": {"interval_seconds": 600, "minimum_delta": 1},
     }
+
+
+def main() -> int:
+    vin = require("TESLA_VIN")
+    if len(vin) != 17:
+        print("ERROR: TESLA_VIN must be 17 characters", file=sys.stderr)
+        return 2
+    domain = require("TESLA_DOMAIN")
+    ca_path = Path(require("TESLA_TELEMETRY_CA"))
+    tokens_path = Path(require("TESLA_TOKENS_FILE"))
+    proxy = os.environ.get("TESLA_HTTP_PROXY", "https://localhost:4443").rstrip("/")
+    port = int(os.environ.get("TESLA_TELEMETRY_PORT", "8443"))
+    exp_days = int(os.environ.get("TESLA_TELEMETRY_EXP_DAYS", "364"))
+
+    ca = ca_path.read_text().strip() + "\n"
+    access = json.loads(tokens_path.read_text())["access_token"]
+
+    fields = build_fields()
     payload = {
         "vins": [vin],
         "config": {

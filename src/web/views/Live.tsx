@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'preact/hooks';
+import { useCallback, useEffect, useMemo, useState } from 'preact/hooks';
 import { alertLabel, audienceRank, sortAlerts } from '../../shared/alerts.ts';
 import {
   type CabinOverheatProtection,
@@ -34,7 +34,7 @@ import { batteryHealthSeries } from '../lib/aggregate.ts';
 import { formatDateTime, formatMinutes, formatNumber, formatTeslaTimestamp, MISSING } from '../lib/format.ts';
 import { useSettings } from '../lib/settings-context.tsx';
 import { usePolling } from '../lib/use-polling.ts';
-import { navigate, ROUTES } from '../router.ts';
+import { navigate, ROUTES, useLocationSearch } from '../router.ts';
 
 const POLL_MS = 30_000;
 const STALE_MS = 15 * 60_000;
@@ -211,8 +211,22 @@ function softwareSummary(status: LiveStatus): { label: string; tone: BadgeTone; 
 
 export function LiveView({ appName }: { appName: string }) {
   const { settings } = useSettings();
+  const search = useLocationSearch();
   const { data, error, loading, refresh } = usePolling(fetchCarBundle, POLL_MS);
   const [sheet, setSheet] = useState<DetailSheet>(null);
+
+  useEffect(() => {
+    const param = new URLSearchParams(search).get('sheet');
+    if (
+      param === 'security' ||
+      param === 'climate' ||
+      param === 'tires' ||
+      param === 'battery' ||
+      param === 'software'
+    ) {
+      setSheet(param);
+    }
+  }, [search]);
 
   const status = useMemo(
     () => (data?.latest ? parseLatest(data.latest.vin, data.latest.latest) : null),
@@ -689,6 +703,16 @@ export function LiveView({ appName }: { appName: string }) {
                   </div>
                 ))}
               </div>
+
+              <HapticButton
+                class="btn btn--full"
+                onClick={() => {
+                  closeSheet();
+                  navigate(ROUTES.sentry);
+                }}
+              >
+                Open Sentry event log
+              </HapticButton>
             </div>
           )}
         </Sheet>

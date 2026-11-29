@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { type AppSettings, DEFAULT_SETTINGS } from '../../src/shared/settings.ts';
-import type { BatteryDay, Charge, TelemetryEvent, Trip } from '../../src/shared/upstream-types.ts';
+import type { BatteryDay, Charge, ParkingSession, TelemetryEvent, Trip } from '../../src/shared/upstream-types.ts';
 import {
   batteryHealthSeries,
+  hasAnyAssistedDriving,
   kmPerDay,
   kmPerWeek,
   kwhPerWeek,
   madridIsoWeek,
   madridYmd,
+  monthlyParkingStats,
   monthlyStats,
   socSeries,
 } from '../../src/web/lib/aggregate.ts';
@@ -190,5 +192,86 @@ describe('aggregate (Europe/Madrid via configureFormat)', () => {
     const series = batteryHealthSeries(days);
     expect(series.rangeAt100.map((p) => p.value)).toEqual([515.3, 510]);
     expect(series.nominalPack.map((p) => p.value)).toEqual([75.2, 74.8]);
+  });
+
+  it('aggregates monthly parking drain and cause shares, and hides assisted driving when absent', () => {
+    const now = Date.parse('2025-01-20T12:00:00Z');
+    const plainTrips = [makeTrip('2025-01-10T08:00:00Z', 50)];
+    expect(hasAnyAssistedDriving(plainTrips)).toBe(false);
+    const plainMonths = monthlyStats(plainTrips, [], DEFAULT_SETTINGS, [], 3, now);
+    expect(plainMonths[0]?.assistedKm).toBeNull();
+    expect(plainMonths[0]?.assistedPct).toBeNull();
+
+    const assistedTrips: Trip[] = [
+      { ...makeTrip('2025-01-10T08:00:00Z', 100), assisted_km: 75, assisted_pct: 75 },
+      { ...makeTrip('2025-01-12T08:00:00Z', 50), assisted_km: 15, assisted_pct: 30 },
+    ];
+    expect(hasAnyAssistedDriving(assistedTrips)).toBe(true);
+    const assistedMonths = monthlyStats(assistedTrips, [], DEFAULT_SETTINGS, [], 3, now);
+    expect(assistedMonths[0]?.assistedKm).toBe(90);
+    expect(assistedMonths[0]?.assistedPct).toBe(60);
+
+    const sessions: ParkingSession[] = [
+      {
+        id: 1,
+        started_at: '2025-01-10T10:00:00Z',
+        ended_at: '2025-01-10T22:00:00Z',
+        lat: 40.415,
+        lon: -3.71,
+        place_name: 'Work',
+        start_soc: 80,
+        end_soc: 76,
+        start_energy_kwh: 60,
+        end_energy_kwh: 57,
+        energy_lost_kwh: 3.0,
+        start_rated_range_km: 400,
+        end_rated_range_km: 380,
+        range_lost_km: 20,
+        duration_s: 12 * 3600,
+        drain_pct_per_day: 8,
+        sentry_minutes: 720,
+        hvac_minutes: 0,
+        overheat_protect_active: false,
+        low_confidence: false,
+        likely_cause: 'sentry',
+        status: 'closed',
+        sentry_events_count: 1,
+      },
+      {
+        id: 2,
+        started_at: '2025-01-12T10:00:00Z',
+        ended_at: '2025-01-12T22:00:00Z',
+        lat: 40.415,
+        lon: -3.71,
+        place_name: 'Home',
+        start_soc: 80,
+        end_soc: 79,
+        start_energy_kwh: 60,
+        end_energy_kwh: 59,
+        energy_lost_kwh: 1.0,
+        start_rated_range_km: 400,
+        end_rated_range_km: 393,
+        range_lost_km: 7,
+        duration_s: 12 * 3600,
+        drain_pct_per_day: 2,
+        sentry_minutes: 0,
+        hvac_minutes: 0,
+        overheat_protect_active: false,
+        low_confidence: true,
+        likely_cause: 'standby',
+        status: 'closed',
+        sentry_events_count: 0,
+      },
+    ];
+    const parkingMonths = monthlyParkingStats(sessions, 3, now);
+    const jan = parkingMonths[0];
+    expect(jan?.sessionCount).toBe(2);
+    expect(jan?.totalEnergyLostKwh).toBe(4);
+    expect(jan?.totalRangeLostKm).toBe(27);
+    expect(jan?.avgPctPerDay).toBe(5);
+    expect(jan?.byCause.sentry.kwh).toBe(3);
+    expect(jan?.byCause.sentry.pct).toBe(75);
+    expect(jan?.byCause.standby.kwh).toBe(1);
+    expect(jan?.byCause.standby.pct).toBe(25);
   });
 });

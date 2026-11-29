@@ -3,8 +3,9 @@ import { MAX_JSON_BODY_BYTES, payloadTooLarge } from './body.ts';
 import type { AppEnv } from './env.ts';
 
 /**
- * CSRF guard for every state-changing endpoint (all are POST under /auth/*):
- * - method must be POST (others: 405),
+ * CSRF guard for every state-changing endpoint (/auth/* POST, /api/settings POST,
+ * /api/charge-costs POST, /api/push/* POST/DELETE):
+ * - method must be in allowedMethods (default POST; others: 405),
  * - Content-Type must be application/json (blocks HTML form posts; 415),
  * - Origin header must be present and equal config.origin exactly (403);
  *   Sec-Fetch-Site, when present, must be "same-origin",
@@ -12,9 +13,13 @@ import type { AppEnv } from './env.ts';
  *   (readJsonBody enforces the same cap on the actual bytes, chunked or not).
  * SameSite=Lax on the session cookie is a second layer, not the primary defense.
  */
-export function requireJsonPostFromOrigin(origin: string): MiddlewareHandler<AppEnv> {
+export function requireJsonMutationFromOrigin(
+  origin: string,
+  allowedMethods: readonly string[] = ['POST'],
+): MiddlewareHandler<AppEnv> {
+  const allowed = new Set(allowedMethods.map((m) => m.toUpperCase()));
   return async (c, next) => {
-    if (c.req.method !== 'POST') {
+    if (!allowed.has(c.req.method.toUpperCase())) {
       return c.json({ error: 'bad_request' }, 405);
     }
 
@@ -40,4 +45,8 @@ export function requireJsonPostFromOrigin(origin: string): MiddlewareHandler<App
 
     await next();
   };
+}
+
+export function requireJsonPostFromOrigin(origin: string): MiddlewareHandler<AppEnv> {
+  return requireJsonMutationFromOrigin(origin, ['POST']);
 }

@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { AUTH_ROUTES } from '../shared/auth-api.ts';
+import { PUSH_ROUTES } from '../shared/notifications.ts';
 import { SETTINGS_ROUTES } from '../shared/settings.ts';
 import type { ChallengeStore } from './auth/challenges.ts';
 import { requireSession } from './auth/middleware.ts';
@@ -10,7 +11,7 @@ import type { AuthStore } from './auth/store.ts';
 import type { WebAuthnService } from './auth/webauthn.ts';
 import type { Config } from './config.ts';
 import { clientIp } from './http/client-ip.ts';
-import { requireJsonPostFromOrigin } from './http/csrf.ts';
+import { requireJsonMutationFromOrigin, requireJsonPostFromOrigin } from './http/csrf.ts';
 import type { AppEnv } from './http/env.ts';
 import { rateLimit } from './http/rate-limit.ts';
 import { requestLogger } from './http/request-logger.ts';
@@ -19,6 +20,9 @@ import { mountStatic } from './http/static.ts';
 import type { Logger } from './logger.ts';
 import { proxyRoutes } from './proxy/routes.ts';
 import type { UpstreamClient } from './proxy/upstream.ts';
+import { pushRoutes } from './push/routes.ts';
+import type { PushStore } from './push/store.ts';
+import type { WebPushSender } from './push/webpush.ts';
 import { settingsRoutes } from './settings/routes.ts';
 import type { SettingsStore } from './settings/store.ts';
 import { APP_VERSION } from './version.ts';
@@ -30,6 +34,10 @@ export interface AppDeps {
   store: AuthStore;
   /** Owner settings + manual charge costs (dashboard DB, not the ingestor). */
   settings: SettingsStore;
+  /** Push subscriptions + notification state/log (dashboard DB). */
+  pushStore: PushStore;
+  /** Web Push delivery implementation; null when VAPID is not configured. */
+  pushSender: WebPushSender | null;
   setupPairing: SetupPairingService;
   sessions: SessionManager;
   challenges: ChallengeStore;
@@ -73,14 +81,31 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.on('POST', '/auth/*', requireJsonPostFromOrigin(config.origin));
   app.route('/', authRoutes(deps));
 
-  // Data: no-store on everything, session required. The only state-changing /api endpoints are
-  // the settings writes, which go through the same CSRF guard as /auth/* (JSON + exact Origin).
+  // Data: no-store on everything, session required. State-changing /api endpoints (settings and
+  // push subscriptions/test) go through the same CSRF guard as /auth/* (JSON + exact Origin).
   app.use('/api/*', noStore());
   app.use('/api/*', rateLimit({ name: 'api', windowMs: 60_000, max: 300, now }));
   app.use('/api/*', requireSession(deps.sessions, cookie));
   app.on('POST', SETTINGS_ROUTES.save, requireJsonPostFromOrigin(config.origin));
   app.on('POST', SETTINGS_ROUTES.chargeCost, requireJsonPostFromOrigin(config.origin));
+  app.on(
+    ['POST', 'DELETE'],
+    PUSH_ROUTES.subscription,
+    requireJsonMutationFromOrigin(config.origin, ['POST', 'DELETE']),
+  );
+  app.on('POST', PUSH_ROUTES.test, rateLimit({ name: 'push-test', windowMs: 5 * 60_000, max: 5, now }));
+  app.on('POST', PUSH_ROUTES.test, requireJsonPostFromOrigin(config.origin));
   app.route('/api', settingsRoutes({ settings: deps.settings, now }));
+  app.route(
+    '/api',
+    pushRoutes({
+      publicKey: config.vapid?.publicKey ?? null,
+      store: deps.pushStore,
+      sender: deps.pushSender,
+      logger: deps.logger,
+      now,
+    }),
+  );
   app.route('/api', proxyRoutes(deps.upstream));
 
   if (deps.serveStatic) mountStatic(app, config.staticDir);

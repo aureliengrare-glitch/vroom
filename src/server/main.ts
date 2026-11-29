@@ -8,6 +8,10 @@ import { SimpleWebAuthnService } from './auth/webauthn.ts';
 import { type Config, ConfigError, loadConfig } from './config.ts';
 import { createLogger } from './logger.ts';
 import { FetchUpstreamClient } from './proxy/upstream.ts';
+import { NotificationEngine } from './push/engine.ts';
+import { SqlitePushStore } from './push/store.ts';
+import { OpenMeteoClient } from './push/weather.ts';
+import { NativeWebPushSender } from './push/webpush.ts';
 import { SqliteSettingsStore } from './settings/store.ts';
 
 function main(): void {
@@ -30,12 +34,17 @@ function main(): void {
   const db = openAuthDatabase(config.dataDir);
   const store = new SqliteAuthStore(db);
   const settings = new SqliteSettingsStore(db);
+  const pushStore = new SqlitePushStore(db);
+  const pushSender = config.vapid ? new NativeWebPushSender(config.vapid) : null;
+  const upstream = new FetchUpstreamClient(config.upstreamUrl, config.upstreamTimeoutMs);
 
   const app = createApp({
     config,
     logger,
     store,
     settings,
+    pushStore,
+    pushSender,
     setupPairing: new SetupPairingService({ store, now }),
     sessions: new SessionManager({
       store,
@@ -45,9 +54,28 @@ function main(): void {
     }),
     challenges: new MemoryChallengeStore(now),
     webauthn: new SimpleWebAuthnService({ rpId: config.rpId, rpName: config.rpName, origin: config.origin }),
-    upstream: new FetchUpstreamClient(config.upstreamUrl, config.upstreamTimeoutMs),
+    upstream,
     serveStatic: config.serveStatic,
   });
+
+  let notificationEngine: NotificationEngine | null = null;
+  if (pushSender) {
+    notificationEngine = new NotificationEngine({
+      upstream,
+      settings,
+      pushStore,
+      sender: pushSender,
+      weather: new OpenMeteoClient({ baseUrl: config.weatherApiUrl, now }),
+      logger,
+      timeZone: config.timeZone,
+      pollIntervalMs: config.pushPollIntervalMs,
+      now,
+    });
+    notificationEngine.start();
+    logger.info('push notification engine started', { pollIntervalMs: config.pushPollIntervalMs });
+  } else {
+    logger.info('push notifications disabled (VAPID_* env vars not set)');
+  }
 
   store.purgeExpired(now());
   const purgeInterval = setInterval(() => {
@@ -65,6 +93,7 @@ function main(): void {
   });
 
   const shutdown = () => {
+    notificationEngine?.stop();
     server.close(() => {
       store.close();
       process.exit(0);

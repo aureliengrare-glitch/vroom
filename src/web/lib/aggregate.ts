@@ -1,7 +1,14 @@
 import { CHARGER_CLASSES, type ChargerClass, chargeCost, classifyCharge } from '../../shared/charging.ts';
 import type { AppSettings, ChargeCostOverride } from '../../shared/settings.ts';
 import { toNumber } from '../../shared/units.ts';
-import type { BatteryDay, Charge, TelemetryEvent, Trip } from '../../shared/upstream-types.ts';
+import type {
+  BatteryDay,
+  Charge,
+  ParkingCause,
+  ParkingSession,
+  TelemetryEvent,
+  Trip,
+} from '../../shared/upstream-types.ts';
 import { formatMonthKey, getTimeZone } from './format.ts';
 
 export interface BucketPoint {
@@ -162,6 +169,43 @@ export interface MonthlySummary {
   pricedCharges: number;
   currency: string;
   shares: Record<ChargerClass, MonthlySourceShare>;
+  /** Assisted-driving km in this month (null when no trips reported assisted-driving data). */
+  assistedKm: number | null;
+  /** Assisted-driving share of driven km over trips with assisted data (0..100). */
+  assistedPct: number | null;
+}
+
+/** True only when at least one trip has recorded assisted-driving telemetry. */
+export function hasAnyAssistedDriving(trips: readonly Trip[]): boolean {
+  return trips.some((t) => typeof t.assisted_km === 'number' && Number.isFinite(t.assisted_km));
+}
+
+export const PARKING_CAUSES: readonly ParkingCause[] = ['sentry', 'climate', 'overheat_protection', 'standby'];
+
+export const PARKING_CAUSE_LABEL: Record<ParkingCause, string> = {
+  sentry: 'Sentry',
+  climate: 'Climate',
+  overheat_protection: 'Overheat protect',
+  standby: 'Standby',
+};
+
+export interface ParkingCauseShare {
+  cause: ParkingCause;
+  kwh: number;
+  pct: number;
+  sessions: number;
+}
+
+export interface MonthlyParkingSummary {
+  key: string; // YYYY-MM
+  label: string;
+  sessionCount: number;
+  totalEnergyLostKwh: number;
+  totalRangeLostKm: number;
+  totalParkedHours: number;
+  avgKwhPerDay: number | null;
+  avgPctPerDay: number | null;
+  byCause: Record<ParkingCause, ParkingCauseShare>;
 }
 
 /**
@@ -191,6 +235,9 @@ export function monthlyStats(
       chargeCount: number;
       totalCost: number;
       pricedCharges: number;
+      assistedKm: number;
+      assistedDistKm: number;
+      assistedTrips: number;
       byClass: Record<ChargerClass, { kwh: number; cost: number; priced: number; sessions: number }>;
     }
   >();
@@ -214,6 +261,9 @@ export function monthlyStats(
       chargeCount: 0,
       totalCost: 0,
       pricedCharges: 0,
+      assistedKm: 0,
+      assistedDistKm: 0,
+      assistedTrips: 0,
       byClass: {
         home: { kwh: 0, cost: 0, priced: 0, sessions: 0 },
         supercharger: { kwh: 0, cost: 0, priced: 0, sessions: 0 },
@@ -238,6 +288,11 @@ export function monthlyStats(
     }
     if (typeof trip.wh_per_km === 'number' && Number.isFinite(trip.wh_per_km)) {
       bucket.whSamples.push(trip.wh_per_km);
+    }
+    if (typeof trip.assisted_km === 'number' && Number.isFinite(trip.assisted_km)) {
+      bucket.assistedKm += trip.assisted_km;
+      bucket.assistedTrips += 1;
+      if (dist > 0) bucket.assistedDistKm += dist;
     }
   }
 
@@ -299,6 +354,109 @@ export function monthlyStats(
       pricedCharges: b.pricedCharges,
       currency: settings.currency,
       shares,
+      assistedKm: b.assistedTrips > 0 ? Math.round(b.assistedKm * 10) / 10 : null,
+      assistedPct:
+        b.assistedTrips > 0 && b.assistedDistKm > 0
+          ? Math.min(100, Math.round((b.assistedKm / b.assistedDistKm) * 1000) / 10)
+          : null,
+    };
+  });
+}
+
+/** Monthly parking (idle/phantom) drain summary over the last `months` local calendar months. */
+export function monthlyParkingStats(
+  sessions: readonly ParkingSession[],
+  months = 6,
+  now = Date.now(),
+): MonthlyParkingSummary[] {
+  const today = madridYmd(now);
+  const buckets = new Map<
+    string,
+    {
+      year: number;
+      month: number;
+      sessionCount: number;
+      totalEnergyLostKwh: number;
+      totalRangeLostKm: number;
+      totalDurationS: number;
+      weightedPctDays: number;
+      weightedPctWeight: number;
+      byCause: Record<ParkingCause, { kwh: number; sessions: number }>;
+    }
+  >();
+
+  const keys: string[] = [];
+  for (let i = 0; i < months; i += 1) {
+    const d = new Date(Date.UTC(today.year, today.month - 1 - i, 15));
+    const year = d.getUTCFullYear();
+    const month = d.getUTCMonth() + 1;
+    const key = `${year}-${String(month).padStart(2, '0')}`;
+    keys.push(key);
+    buckets.set(key, {
+      year,
+      month,
+      sessionCount: 0,
+      totalEnergyLostKwh: 0,
+      totalRangeLostKm: 0,
+      totalDurationS: 0,
+      weightedPctDays: 0,
+      weightedPctWeight: 0,
+      byCause: {
+        sentry: { kwh: 0, sessions: 0 },
+        climate: { kwh: 0, sessions: 0 },
+        overheat_protection: { kwh: 0, sessions: 0 },
+        standby: { kwh: 0, sessions: 0 },
+      },
+    });
+  }
+
+  for (const s of sessions) {
+    const ms = Date.parse(s.started_at);
+    if (!Number.isFinite(ms)) continue;
+    const { year, month } = madridYmd(ms);
+    const bucket = buckets.get(`${year}-${String(month).padStart(2, '0')}`);
+    if (!bucket) continue;
+    bucket.sessionCount += 1;
+    const kwh = typeof s.energy_lost_kwh === 'number' && Number.isFinite(s.energy_lost_kwh) ? s.energy_lost_kwh : 0;
+    const km = typeof s.range_lost_km === 'number' && Number.isFinite(s.range_lost_km) ? s.range_lost_km : 0;
+    const durS =
+      typeof s.duration_s === 'number' && Number.isFinite(s.duration_s) && s.duration_s > 0 ? s.duration_s : 0;
+    bucket.totalEnergyLostKwh += kwh;
+    bucket.totalRangeLostKm += km;
+    bucket.totalDurationS += durS;
+    if (typeof s.drain_pct_per_day === 'number' && Number.isFinite(s.drain_pct_per_day) && durS > 0) {
+      bucket.weightedPctDays += s.drain_pct_per_day * durS;
+      bucket.weightedPctWeight += durS;
+    }
+    const cause: ParkingCause = s.likely_cause ?? 'standby';
+    bucket.byCause[cause].kwh += kwh;
+    bucket.byCause[cause].sessions += 1;
+  }
+
+  return keys.flatMap((key) => {
+    const b = buckets.get(key);
+    if (!b) return [];
+    const totalDays = b.totalDurationS / 86_400;
+    const byCause = {} as Record<ParkingCause, ParkingCauseShare>;
+    for (const cause of PARKING_CAUSES) {
+      const slot = b.byCause[cause];
+      byCause[cause] = {
+        cause,
+        kwh: Math.round(slot.kwh * 10) / 10,
+        pct: b.totalEnergyLostKwh > 0 ? Math.round((slot.kwh / b.totalEnergyLostKwh) * 100) : 0,
+        sessions: slot.sessions,
+      };
+    }
+    return {
+      key,
+      label: formatMonthKey(b.year, b.month),
+      sessionCount: b.sessionCount,
+      totalEnergyLostKwh: Math.round(b.totalEnergyLostKwh * 10) / 10,
+      totalRangeLostKm: Math.round(b.totalRangeLostKm * 10) / 10,
+      totalParkedHours: Math.round((b.totalDurationS / 3600) * 10) / 10,
+      avgKwhPerDay: totalDays > 0 ? Math.round((b.totalEnergyLostKwh / totalDays) * 100) / 100 : null,
+      avgPctPerDay: b.weightedPctWeight > 0 ? Math.round((b.weightedPctDays / b.weightedPctWeight) * 100) / 100 : null,
+      byCause,
     };
   });
 }

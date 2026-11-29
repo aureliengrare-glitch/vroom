@@ -39,6 +39,7 @@ export const SIGNAL = {
   insideTemp: 'InsideTemp', // °C
   location: 'Location', // value_text JSON {"latitude":..,"longitude":..}
   locked: 'Locked', // "True" | "False"
+  milesSinceReset: 'MilesSinceReset', // MILES, HW4 / firmware 2025.44.25.5+
   milesToArrival: 'MilesToArrival', // MILES, absent when no destination
   minutesToArrival: 'MinutesToArrival', // minutes, absent when no destination
   moduleTempMax: 'ModuleTempMax', // °C thermistor
@@ -52,6 +53,7 @@ export const SIGNAL = {
   rdWindow: 'RdWindow',
   routeTrafficMinutesDelay: 'RouteTrafficMinutesDelay', // minutes, absent when no destination
   rpWindow: 'RpWindow',
+  selfDrivingMilesSinceReset: 'SelfDrivingMilesSinceReset', // MILES, HW4 / firmware 2025.44.25.5+
   sentryMode: 'SentryMode', // "SentryModeStateOff|Idle|Armed|Aware|Panic|Quiet"
   soc: 'Soc', // %
   softwareUpdateAvailable: 'SoftwareUpdateAvailable', // "True" | "False"; firmware 2026.32+ (vehicle_data.proto field 266)

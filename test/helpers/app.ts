@@ -8,6 +8,7 @@ import { SimpleWebAuthnService } from '../../src/server/auth/webauthn.ts';
 import { loadConfig } from '../../src/server/config.ts';
 import type { Logger } from '../../src/server/logger.ts';
 import type { UpstreamClient } from '../../src/server/proxy/upstream.ts';
+import { SqlitePushStore } from '../../src/server/push/store.ts';
 import { SqliteSettingsStore } from '../../src/server/settings/store.ts';
 
 export const TEST_ORIGIN = 'http://localhost:5173';
@@ -57,6 +58,8 @@ export function buildTestApp(overrides: Partial<AppDeps> = {}) {
     logger: silentLogger,
     store,
     settings: overrides.settings ?? new SqliteSettingsStore(db),
+    pushStore: overrides.pushStore ?? new SqlitePushStore(db),
+    pushSender: overrides.pushSender ?? null,
     setupPairing: new SetupPairingService({ store, now: clock.now }),
     sessions: new SessionManager({
       store,

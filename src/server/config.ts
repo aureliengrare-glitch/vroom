@@ -6,6 +6,7 @@ import {
   DEFAULT_TIME_ZONE,
 } from '../shared/brand.ts';
 import { isPrivateIp } from './http/client-ip.ts';
+import { type VapidConfig, validateVapidSubject, vapidPrivateKeyObject } from './push/webpush.ts';
 
 /**
  * Environment configuration. Parsed once at startup; invalid config aborts the process
@@ -54,6 +55,12 @@ export interface Config {
   /** Let a logged-in owner register a backup passkey. */
   allowAdditionalPasskeys: boolean;
   logLevel: 'debug' | 'info' | 'warn' | 'error';
+  /** VAPID config for Web Push notifications; null when all three VAPID_* env vars are unset. */
+  vapid: VapidConfig | null;
+  /** How often the notification rule engine polls the local ingestor (ms, default 60 s). */
+  pushPollIntervalMs: number;
+  /** Open-Meteo forecast API base URL (called server-side only when a window is open while parked). */
+  weatherApiUrl: string;
 }
 
 export class ConfigError extends Error {
@@ -156,6 +163,38 @@ export function loadConfig(env: Env = process.env): Config {
     throw new ConfigError('LOCALE must be a valid BCP 47 tag and TIME_ZONE a valid IANA time zone');
   }
 
+  // Web Push (VAPID): optional. All three unset -> disabled gracefully; partial/invalid -> ConfigError.
+  const vapidPublicKey = str(env, 'VAPID_PUBLIC_KEY', '');
+  const vapidPrivateKey = str(env, 'VAPID_PRIVATE_KEY', '');
+  const vapidSubject = str(env, 'VAPID_SUBJECT', '');
+  let vapid: VapidConfig | null = null;
+  if (vapidPublicKey || vapidPrivateKey || vapidSubject) {
+    if (!vapidPublicKey || !vapidPrivateKey || !vapidSubject) {
+      throw new ConfigError('VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, and VAPID_SUBJECT must all be set together');
+    }
+    if (!validateVapidSubject(vapidSubject)) {
+      throw new ConfigError('VAPID_SUBJECT must be a valid mailto: address or https:// URL');
+    }
+    try {
+      vapidPrivateKeyObject(vapidPublicKey, vapidPrivateKey);
+    } catch {
+      throw new ConfigError('VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY are invalid or do not form a P-256 keypair');
+    }
+    vapid = { publicKey: vapidPublicKey, privateKey: vapidPrivateKey, subject: vapidSubject };
+  }
+
+  const weatherApiUrl = str(env, 'WEATHER_API_URL', 'https://api.open-meteo.com/v1/forecast');
+  let weatherUrl: URL;
+  try {
+    weatherUrl = new URL(weatherApiUrl);
+  } catch {
+    throw new ConfigError('WEATHER_API_URL must be a valid https:// URL');
+  }
+  const weatherIsLocal = LOCALHOST_NAMES.has(weatherUrl.hostname);
+  if (weatherUrl.protocol !== 'https:' && !(weatherUrl.protocol === 'http:' && weatherIsLocal)) {
+    throw new ConfigError('WEATHER_API_URL must use https://');
+  }
+
   return {
     host,
     allowPublicBind,
@@ -182,5 +221,8 @@ export function loadConfig(env: Env = process.env): Config {
     sessionRenewAfterHours: int(env, 'SESSION_RENEW_AFTER_HOURS', 24, 1, 24 * 30),
     allowAdditionalPasskeys: bool(env, 'ALLOW_ADDITIONAL_PASSKEYS', true),
     logLevel: logLevel as Config['logLevel'],
+    vapid,
+    pushPollIntervalMs: int(env, 'PUSH_POLL_INTERVAL_MS', 60_000, 5_000, 3_600_000),
+    weatherApiUrl: weatherUrl.toString(),
   };
 }

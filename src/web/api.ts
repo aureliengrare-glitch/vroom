@@ -1,4 +1,11 @@
 import {
+  PUSH_ROUTES,
+  type PushDeleteRequest,
+  type PushStatusResponse,
+  type PushSubscribeRequest,
+  type PushTestResponse,
+} from '../shared/notifications.ts';
+import {
   type ChargeCostRequest,
   SETTINGS_ROUTES,
   type SettingsPatch,
@@ -31,6 +38,15 @@ export function onUnauthenticated(listener: () => void): () => void {
 function handleUnauthorized(): never {
   for (const l of unauthListeners) l();
   throw new UnauthenticatedError();
+}
+
+async function readErrorReason(res: Response): Promise<string | undefined> {
+  try {
+    const body = (await res.json()) as { reason?: string; error?: string };
+    return body.reason ?? body.error;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Typed GET to the session-protected proxy: /api/<endpoint>?<query>. */
@@ -74,14 +90,7 @@ export async function apiSaveSettings(patch: SettingsPatch): Promise<SettingsRes
   });
   if (res.status === 401) handleUnauthorized();
   if (!res.ok) {
-    let reason: string | undefined;
-    try {
-      const body = (await res.json()) as { reason?: string; error?: string };
-      reason = body.reason ?? body.error;
-    } catch {
-      // Ignore non-JSON error bodies
-    }
-    throw new ApiError(res.status, `POST ${SETTINGS_ROUTES.save} -> ${res.status}`, reason);
+    throw new ApiError(res.status, `POST ${SETTINGS_ROUTES.save} -> ${res.status}`, await readErrorReason(res));
   }
   return (await res.json()) as SettingsResponse;
 }
@@ -96,14 +105,66 @@ export async function apiSaveChargeCost(req: ChargeCostRequest): Promise<Setting
   });
   if (res.status === 401) handleUnauthorized();
   if (!res.ok) {
-    let reason: string | undefined;
-    try {
-      const body = (await res.json()) as { reason?: string; error?: string };
-      reason = body.reason ?? body.error;
-    } catch {
-      // Ignore non-JSON error bodies
-    }
-    throw new ApiError(res.status, `POST ${SETTINGS_ROUTES.chargeCost} -> ${res.status}`, reason);
+    throw new ApiError(res.status, `POST ${SETTINGS_ROUTES.chargeCost} -> ${res.status}`, await readErrorReason(res));
   }
   return (await res.json()) as SettingsResponse;
+}
+
+/** Read server push configuration status (VAPID public key) and active subscriptions. */
+export async function apiGetPushStatus(signal?: AbortSignal): Promise<PushStatusResponse> {
+  const res = await fetch(PUSH_ROUTES.subscription, {
+    credentials: 'same-origin',
+    headers: { Accept: 'application/json' },
+    ...(signal ? { signal } : {}),
+  });
+  if (res.status === 401) handleUnauthorized();
+  if (!res.ok) throw new ApiError(res.status, `GET ${PUSH_ROUTES.subscription} -> ${res.status}`);
+  return (await res.json()) as PushStatusResponse;
+}
+
+/** Register a Web Push subscription on the server (CSRF-protected JSON POST). */
+export async function apiSubscribePush(req: PushSubscribeRequest): Promise<{ ok: boolean; id: string; count: number }> {
+  const res = await fetch(PUSH_ROUTES.subscription, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(req),
+  });
+  if (res.status === 401) handleUnauthorized();
+  if (!res.ok) {
+    throw new ApiError(res.status, `POST ${PUSH_ROUTES.subscription} -> ${res.status}`, await readErrorReason(res));
+  }
+  return (await res.json()) as { ok: boolean; id: string; count: number };
+}
+
+/** Remove a Web Push subscription from the server (CSRF-protected JSON DELETE). */
+export async function apiDeletePushSubscription(
+  req: PushDeleteRequest,
+): Promise<{ ok: boolean; deleted: boolean; count: number }> {
+  const res = await fetch(PUSH_ROUTES.subscription, {
+    method: 'DELETE',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(req),
+  });
+  if (res.status === 401) handleUnauthorized();
+  if (!res.ok) {
+    throw new ApiError(res.status, `DELETE ${PUSH_ROUTES.subscription} -> ${res.status}`, await readErrorReason(res));
+  }
+  return (await res.json()) as { ok: boolean; deleted: boolean; count: number };
+}
+
+/** Trigger a rate-limited test Web Push notification. */
+export async function apiSendTestPush(endpoint?: string): Promise<PushTestResponse> {
+  const res = await fetch(PUSH_ROUTES.test, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(endpoint ? { endpoint } : {}),
+  });
+  if (res.status === 401) handleUnauthorized();
+  if (!res.ok) {
+    throw new ApiError(res.status, `POST ${PUSH_ROUTES.test} -> ${res.status}`, await readErrorReason(res));
+  }
+  return (await res.json()) as PushTestResponse;
 }

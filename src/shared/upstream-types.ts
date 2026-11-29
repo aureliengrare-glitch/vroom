@@ -58,6 +58,11 @@ export interface Trip {
   energy_used_kwh?: number | null;
   wh_per_km?: number | null;
   avg_outside_temp_c?: number | null;
+  /** Assisted-driving distance & share (ingestor 0.4.0+, HW4 / firmware 2025.44.25.5+). */
+  assisted_km?: number | null;
+  assisted_pct?: number | null;
+  /** 1 when MilesSinceReset/SelfDrivingMilesSinceReset decreased during the trip, 0 otherwise. */
+  assisted_reset_detected?: number | null;
 }
 
 export interface TripsResponse {
@@ -142,6 +147,59 @@ export interface BatteryResponse {
   days: BatteryDay[];
 }
 
+export type ParkingCause = 'sentry' | 'climate' | 'overheat_protection' | 'standby';
+
+export interface ParkingSession {
+  id: number;
+  started_at: IsoUtc;
+  ended_at: IsoUtc | null;
+  lat: number | null;
+  lon: number | null;
+  place_name: string | null;
+  start_soc: number | null;
+  end_soc: number | null;
+  start_energy_kwh: number | null;
+  end_energy_kwh: number | null;
+  energy_lost_kwh: number | null;
+  start_rated_range_km: number | null;
+  end_rated_range_km: number | null;
+  range_lost_km: number | null;
+  duration_s: number | null;
+  drain_pct_per_day: number | null;
+  sentry_minutes: number;
+  hvac_minutes: number;
+  overheat_protect_active: boolean;
+  low_confidence: boolean;
+  likely_cause: ParkingCause | null;
+  status: RecordStatus;
+  sentry_events_count: number;
+}
+
+export interface ParkingResponse {
+  vin: string;
+  /** Newest first. */
+  sessions: ParkingSession[];
+}
+
+export type SentryEventKind = 'aware' | 'panic';
+
+export interface SentryEvent {
+  id: number;
+  ts: IsoUtc;
+  kind: SentryEventKind;
+  prev_state: string | null;
+  state: string;
+  lat: number | null;
+  lon: number | null;
+  parking_session_id: number | null;
+}
+
+export interface SentryResponse {
+  vin: string;
+  /** Newest first. */
+  events: SentryEvent[];
+}
+
 export interface TelemetryEvent {
   ts: IsoUtc;
   signal_name: string;
@@ -171,6 +229,8 @@ export const UPSTREAM_ENDPOINTS = [
   'health',
   'alerts',
   'battery',
+  'parking',
+  'sentry',
 ] as const;
 export type UpstreamEndpoint = (typeof UPSTREAM_ENDPOINTS)[number];
 
@@ -183,6 +243,8 @@ export interface UpstreamResponseMap {
   health: HealthResponse;
   alerts: AlertsResponse;
   battery: BatteryResponse;
+  parking: ParkingResponse;
+  sentry: SentryResponse;
 }
 
 /** Query parameters accepted by the upstream (and forwarded by the proxy after validation). */

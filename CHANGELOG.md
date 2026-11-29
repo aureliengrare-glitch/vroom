@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-29
+
+### Added
+
+- **Smart Web Push notifications (VAPID, iOS 16.4+ PWA)** — zero-dependency RFC 8291 (`aes128gcm`) + RFC 8292 (VAPID ES256 JWT) sender built on Node 24's `node:crypto`, plus a local rule engine that polls the read-only ingestor API every ~60 s (never calls Tesla, never wakes the car). Supports 8 notification rules (car left unlocked while parked, not plugged in at home in the evening, charging complete or interrupted, low tire pressure / TPMS warnings, windows open + Open-Meteo rain forecast with coordinates rounded to 2 decimals (~1 km), low battery, Sentry Aware / Panic, and new customer-audience Tesla vehicle alerts), per-type toggles, configurable thresholds, quiet hours in `TIME_ZONE` with critical bypass switches (default bypass for Sentry Panic only), stable dedupe, per-type cooldowns, global hourly cap, automatic 404/410 subscription cleanup, rate-limited test push, and service worker deep linking (`push` + `notificationclick`). Includes `cli vapid-generate <FILE>` to generate P-256 keys directly to a `0600` file without ever printing the private key.
+- **Parking (idle / phantom) drain** — the ingestor now records `parking_sessions` between drives and charges, tracking energy lost (`EnergyRemaining` preferred, falling back to SoC × nominal pack), rated range lost (`km`), duration, `%/day` drain rate, Sentry-on minutes, HVAC-on minutes, Cabin Overheat Protection activity, low-confidence marking when asleep/interpolated, and derived likely cause (`Sentry`, `Climate`, `Overheat protect`, `Standby`), exposed via `GET /parking`. Displayed in the new **Parking** segment under Trips (`/parking`) with Sentry event count links, plus a monthly **Parking drain** card with cause breakdown on **Stats**.
+- **Sentry event log (no video)** — the ingestor records `SentryMode` transitions in `sentry_events` (linked to the open parking session) and exposes `Aware` and `Panic` events via `GET /sentry`. Displayed in the new **Sentry** segment under Trips (`/sentry`) with All / Panic / Aware filters, expandable mini-maps, and interactive Sentry pins on the **Map** (`/map?sentry=<id>`). Tapping a Sentry push notification deep-links directly to that event.
+- **Assisted-driving km per trip** — records `MilesSinceReset` (258) and `SelfDrivingMilesSinceReset` (259) boundaries (HW4 / firmware 2025.44.25.5+) to compute per-trip `assisted_km`, `assisted_pct`, and monthly totals, detecting and handling counter resets. Hidden completely from Trips and Stats when the vehicle has never sent the signal.
+- **Settings Notifications group** — configure Web Push enrollment (with iOS Home Screen installation guidance when `PushManager` is missing), send test notifications, toggle all 8 alert types, tune thresholds, and set quiet hours.
+
+### Changed
+
+- **Telemetry config (`telemetry/scripts/push_telemetry_config.py`)** — keeps all 66 existing fields, adds `MilesSinceReset` and `SelfDrivingMilesSinceReset` (`600 s`, `minimum_delta: 1` mile), sets `SentryMode` to `10 s` (emits on change only) for prompt Aware/Panic capture, and adds `minimum_delta: 0.1` kWh on `EnergyRemaining` (68 fields total). **Deploy note:** push the updated telemetry config to your vehicle and restart the ingestor to start recording assisted-driving km, parking drain, and Sentry events.
+- **Activity navigation** — the **Trips** tab now includes an iOS segmented control (**Drives** | **Parking** | **Sentry**) with dedicated SPA deep-link routes (`/trips`, `/parking`, `/sentry`) while keeping the 5-tab bottom bar intact.
+- **Service worker** — precache namespace bumped to `shell-v4-*` with `push` and `notificationclick` handlers while preserving the strict pass-through for `/api/*`, `/auth/*`, and `/healthz`.
+
 ## [0.3.1] - 2026-11-29
 
 ### Fixed
@@ -64,7 +80,8 @@ First public release of Vroom, a self-hosted PWA dashboard for Tesla vehicles on
 - Installable PWA with a same-origin service worker.
 - Self-hosted Node.js API (Hono) that proxies a fixed set of read-only queries to a local Fleet Telemetry stack (official `tesla/fleet-telemetry`, Mosquitto, a Python ingestor, and Caddy), included under `telemetry/`.
 
-[Unreleased]: https://github.com/aureliengrare-glitch/vroom/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/aureliengrare-glitch/vroom/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/aureliengrare-glitch/vroom/releases/tag/v0.4.0
 [0.3.1]: https://github.com/aureliengrare-glitch/vroom/releases/tag/v0.3.1
 [0.3.0]: https://github.com/aureliengrare-glitch/vroom/releases/tag/v0.3.0
 [0.2.0]: https://github.com/aureliengrare-glitch/vroom/releases/tag/v0.2.0

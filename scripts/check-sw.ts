@@ -1,9 +1,9 @@
 /**
  * Build check for the generated service worker, run by `npm test` right after `build:web`.
- * Loads dist/web/sw.js in a sandbox with a fake ServiceWorkerGlobalScope and asserts the two
- * properties the privacy design relies on (ARCHITECTURE.md §9): requests to /api, /auth and
- * /healthz are never intercepted (no respondWith: straight to the network, nothing cached), and
- * the precache list holds only the static shell. Exits 1 with a message otherwise.
+ * Loads dist/web/sw.js in a sandbox with a fake ServiceWorkerGlobalScope and asserts:
+ * 1. Requests to /api, /auth and /healthz are never intercepted (straight to network, nothing cached).
+ * 2. The precache list holds only the static shell.
+ * 3. `push` shows a notification and `notificationclick` deep-links only to same-origin paths.
  *
  *   npm run build:web && node scripts/check-sw.ts
  */
@@ -14,7 +14,9 @@ const ORIGIN = 'https://dashboard.test';
 const code = readFileSync(new URL('../dist/web/sw.js', import.meta.url), 'utf8');
 
 interface SwEvent {
-  request: SwRequest;
+  request?: SwRequest;
+  data?: { json: () => unknown; text: () => string };
+  notification?: { close: () => void; data?: unknown };
   waitUntil?: (promise: Promise<unknown>) => void;
   respondWith?: (response: Response | Promise<Response>) => void;
 }
@@ -36,7 +38,10 @@ function fail(message: string): never {
 if (code.includes('__PRECACHE_MANIFEST__')) fail('__PRECACHE_MANIFEST__ placeholder was not replaced');
 
 let precacheUrls: string[] | undefined;
+const shownNotifications: { title: string; options: Record<string, unknown> }[] = [];
+const openedWindows: string[] = [];
 const listeners = new Map<string, Handler[]>();
+
 const sandbox = {
   self: {
     location: { origin: ORIGIN },
@@ -44,7 +49,19 @@ const sandbox = {
       listeners.set(type, [...(listeners.get(type) ?? []), handler]);
     },
     skipWaiting: async () => {},
-    clients: { claim: async () => {} },
+    registration: {
+      showNotification: async (title: string, options: Record<string, unknown>) => {
+        shownNotifications.push({ title, options });
+      },
+    },
+    clients: {
+      claim: async () => {},
+      matchAll: async () => [],
+      openWindow: async (url: string) => {
+        openedWindows.push(url);
+        return null;
+      },
+    },
   },
   caches: {
     open: async () => ({
@@ -96,6 +113,9 @@ function intercepts(path: string, mode = 'cors'): boolean {
 for (const path of [
   '/api',
   '/api/latest',
+  '/api/parking',
+  '/api/sentry',
+  '/api/push/subscription',
   '/api/events?signal=Soc',
   '/auth/status',
   '/auth/login/options',
@@ -111,4 +131,40 @@ const asset = precacheUrls.find((u) => u !== '/');
 if (!asset || !intercepts(asset)) fail('the service worker no longer serves precached assets from the cache');
 if (!intercepts('/', 'navigate')) fail('the service worker no longer handles navigations');
 
-console.log(`sw.js OK: ${precacheUrls.length} precached shell URLs, /api /auth /healthz pass through`);
+// Push handler check
+const pushHandlers = listeners.get('push') ?? [];
+if (pushHandlers.length !== 1) fail('expected exactly one push handler');
+const pushPending: Promise<unknown>[] = [];
+pushHandlers[0]?.({
+  data: {
+    json: () => ({ title: 'Sentry alarm triggered', body: 'Tap to inspect.', url: '/sentry?event=42', tag: 'sentry' }),
+    text: () => 'fallback',
+  },
+  waitUntil: (p) => void pushPending.push(p),
+});
+await Promise.all(pushPending);
+if (shownNotifications.length !== 1 || shownNotifications[0]?.title !== 'Sentry alarm triggered') {
+  fail('push handler did not display the notification');
+}
+
+// notificationclick deep-link + open-redirect protection check
+const clickHandlers = listeners.get('notificationclick') ?? [];
+if (clickHandlers.length !== 1) fail('expected exactly one notificationclick handler');
+const clickPending: Promise<unknown>[] = [];
+clickHandlers[0]?.({
+  notification: { close: () => {}, data: { url: '/sentry?event=42' } },
+  waitUntil: (p) => void clickPending.push(p),
+});
+clickHandlers[0]?.({
+  notification: { close: () => {}, data: { url: 'https://evil.example/phish' } },
+  waitUntil: (p) => void clickPending.push(p),
+});
+await Promise.all(clickPending);
+if (openedWindows[0] !== `${ORIGIN}/sentry?event=42`) {
+  fail(`expected deep-link ${ORIGIN}/sentry?event=42, got ${openedWindows[0]}`);
+}
+if (openedWindows[1] !== `${ORIGIN}/`) {
+  fail(`cross-origin notification URL was not sanitized to ${ORIGIN}/, got ${openedWindows[1]}`);
+}
+
+console.log(`sw.js OK: ${precacheUrls.length} precached shell URLs, /api /auth /healthz pass through, push/click OK`);

@@ -1,12 +1,75 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
-import type { Trip } from '../../shared/upstream-types.ts';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { isAtHome } from '../../shared/charging.ts';
+import type { ParkingCause, ParkingSession, SentryEvent, SentryEventKind, Trip } from '../../shared/upstream-types.ts';
 import { apiGet } from '../api.ts';
+import { HapticButton } from '../components/Haptic.tsx';
 import { PullToRefresh } from '../components/PullToRefresh.tsx';
-import { Badge, EmptyState, ErrorState, RefreshButton, Skeleton } from '../components/Ui.tsx';
-import { durationMs, formatDate, formatDuration, formatNumber, formatTime, MISSING } from '../lib/format.ts';
+import {
+  Badge,
+  type BadgeTone,
+  EmptyState,
+  ErrorState,
+  RefreshButton,
+  RelativeTime,
+  SegmentedControl,
+  Skeleton,
+} from '../components/Ui.tsx';
+import { hasAnyAssistedDriving, PARKING_CAUSE_LABEL } from '../lib/aggregate.ts';
+import {
+  durationMs,
+  formatDate,
+  formatDateTime,
+  formatDuration,
+  formatMinutes,
+  formatNumber,
+  formatTime,
+  MISSING,
+} from '../lib/format.ts';
 import { DARK_STYLE_URL } from '../lib/map.ts';
 import maplibregl, { markerElement } from '../lib/maplibre.ts';
+import { useSettings } from '../lib/settings-context.tsx';
 import { usePolling } from '../lib/use-polling.ts';
+import { navigate, ROUTES, type RoutePath, useLocationSearch } from '../router.ts';
+
+type ActivitySegment = 'drives' | 'parking' | 'sentry';
+type SentryFilter = 'all' | SentryEventKind;
+
+const SEGMENT_OPTIONS: { value: ActivitySegment; label: string }[] = [
+  { value: 'drives', label: 'Drives' },
+  { value: 'parking', label: 'Parking' },
+  { value: 'sentry', label: 'Sentry' },
+];
+
+const SENTRY_FILTER_OPTIONS: { value: SentryFilter; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'panic', label: 'Panic' },
+  { value: 'aware', label: 'Aware' },
+];
+
+function segmentForRoute(route: RoutePath): ActivitySegment {
+  if (route === ROUTES.parking) return 'parking';
+  if (route === ROUTES.sentry) return 'sentry';
+  return 'drives';
+}
+
+function routeForSegment(seg: ActivitySegment): RoutePath {
+  if (seg === 'parking') return ROUTES.parking;
+  if (seg === 'sentry') return ROUTES.sentry;
+  return ROUTES.trips;
+}
+
+function causeTone(cause: ParkingCause | null): BadgeTone {
+  switch (cause) {
+    case 'sentry':
+      return 'warn';
+    case 'climate':
+      return 'info';
+    case 'overheat_protection':
+      return 'danger';
+    default:
+      return 'neutral';
+  }
+}
 
 function TripMiniMap({ trip }: { trip: Trip }) {
   const ref = useRef<HTMLDivElement | null>(null);
@@ -81,25 +144,171 @@ function TripMiniMap({ trip }: { trip: Trip }) {
   return <div ref={ref} class="mini-map" />;
 }
 
-export function TripsView() {
-  const { data, error, loading, refresh } = usePolling((signal) => apiGet('trips', { limit: 200 }, signal), 0);
+function SentryMiniMap({ event }: { event: SentryEvent }) {
+  const ref = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || event.lat === null || event.lon === null) return;
+    const center: [number, number] = [event.lon, event.lat];
+    const map = new maplibregl.Map({
+      container: el,
+      style: DARK_STYLE_URL,
+      center,
+      zoom: 15,
+      interactive: false,
+      attributionControl: false,
+    });
+    const cls = event.kind === 'panic' ? 'sentry-marker sentry-marker--panic' : 'sentry-marker sentry-marker--aware';
+    new maplibregl.Marker({ element: markerElement(cls, 'sentry-marker__dot') }).setLngLat(center).addTo(map);
+    const raf = requestAnimationFrame(() => map.resize());
+    return () => {
+      cancelAnimationFrame(raf);
+      map.remove();
+    };
+  }, [event]);
+
+  return <div ref={ref} class="mini-map" />;
+}
+
+interface ActivityBundle {
+  trips: Trip[];
+  parking: ParkingSession[];
+  sentry: SentryEvent[];
+}
+
+async function fetchActivityBundle(signal: AbortSignal): Promise<ActivityBundle> {
+  const [tripsRes, parkingRes, sentryRes] = await Promise.all([
+    apiGet('trips', { limit: 200 }, signal),
+    apiGet('parking', { limit: 200 }, signal).catch(() => ({ vin: '', sessions: [] })),
+    apiGet('sentry', { limit: 200 }, signal).catch(() => ({ vin: '', events: [] })),
+  ]);
+  return {
+    trips: tripsRes.trips,
+    parking: parkingRes.sessions,
+    sentry: sentryRes.events,
+  };
+}
+
+export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
+  const { settings } = useSettings();
+  const search = useLocationSearch();
+  const { data, error, loading, refresh } = usePolling(fetchActivityBundle, 0);
+
+  const segment = segmentForRoute(route);
+  const queryParams = useMemo(() => new URLSearchParams(search), [search]);
+  const highlightedEventId = useMemo(() => {
+    const raw = queryParams.get('event');
+    const n = raw ? Number(raw) : Number.NaN;
+    return Number.isInteger(n) && n > 0 ? n : null;
+  }, [queryParams]);
+  const parkingFilterId = useMemo(() => {
+    const raw = queryParams.get('parking');
+    const n = raw ? Number(raw) : Number.NaN;
+    return Number.isInteger(n) && n > 0 ? n : null;
+  }, [queryParams]);
+
   // undefined = initial load (auto-expand newest trip with coordinates); null = user collapsed all.
-  const [expandedId, setExpandedId] = useState<number | null | undefined>(undefined);
+  const [expandedTripId, setExpandedTripId] = useState<number | null | undefined>(undefined);
+  const [expandedSentryId, setExpandedSentryId] = useState<number | null>(null);
+  const [sentryFilter, setSentryFilter] = useState<SentryFilter>('all');
+
+  useEffect(() => {
+    if (highlightedEventId !== null) {
+      setExpandedSentryId(highlightedEventId);
+      setSentryFilter('all');
+    }
+  }, [highlightedEventId]);
 
   const trips = data?.trips ?? [];
-  const defaultExpandedId = trips.find((t) => t.start_lat !== null && t.start_lon !== null)?.id ?? null;
-  const activeExpandedId = expandedId === undefined ? defaultExpandedId : expandedId;
+  const parking = data?.parking ?? [];
+  const sentryEvents = data?.sentry ?? [];
+  const showAssisted = useMemo(() => hasAnyAssistedDriving(trips), [trips]);
+
+  const parkingById = useMemo(() => {
+    const m = new Map<number, ParkingSession>();
+    for (const p of parking) m.set(p.id, p);
+    return m;
+  }, [parking]);
+
+  const defaultExpandedTripId = trips.find((t) => t.start_lat !== null && t.start_lon !== null)?.id ?? null;
+  const activeExpandedTripId = expandedTripId === undefined ? defaultExpandedTripId : expandedTripId;
+
+  const filteredSentry = useMemo(() => {
+    return sentryEvents.filter((ev) => {
+      if (sentryFilter !== 'all' && ev.kind !== sentryFilter) return false;
+      if (parkingFilterId !== null && ev.parking_session_id !== parkingFilterId) return false;
+      return true;
+    });
+  }, [sentryEvents, sentryFilter, parkingFilterId]);
+
+  const parkingSummary = useMemo(() => {
+    let kwh = 0;
+    let rangeKm = 0;
+    for (const s of parking) {
+      if (typeof s.energy_lost_kwh === 'number') kwh += s.energy_lost_kwh;
+      if (typeof s.range_lost_km === 'number') rangeKm += s.range_lost_km;
+    }
+    return {
+      count: parking.length,
+      kwh: Math.round(kwh * 10) / 10,
+      rangeKm: Math.round(rangeKm),
+    };
+  }, [parking]);
+
+  const placeLabelFor = (lat: number | null, lon: number | null, placeName: string | null): string => {
+    if (isAtHome(lat, lon, settings)) return 'Home';
+    if (placeName) return placeName;
+    if (lat !== null && lon !== null) return `${lat.toFixed(3)}, ${lon.toFixed(3)}`;
+    return 'Parked';
+  };
+
+  const title = segment === 'parking' ? 'Parking' : segment === 'sentry' ? 'Sentry' : 'Trips';
+  const subtitle = !data
+    ? 'History'
+    : segment === 'drives'
+      ? `${trips.length} trip${trips.length === 1 ? '' : 's'}`
+      : segment === 'parking'
+        ? `${parkingSummary.count} session${parkingSummary.count === 1 ? '' : 's'} · ${formatNumber(parkingSummary.kwh, 'kWh', 1)} lost`
+        : `${filteredSentry.length} event${filteredSentry.length === 1 ? '' : 's'}`;
 
   return (
     <PullToRefresh onRefresh={refresh} refreshing={loading && Boolean(data)}>
       <div class="view view--enter">
         <header class="view-header">
           <div>
-            <h1>Trips</h1>
-            <div class="view-subtitle">{data ? `${trips.length} trip${trips.length === 1 ? '' : 's'}` : 'History'}</div>
+            <h1>{title}</h1>
+            <div class="view-subtitle num">{subtitle}</div>
           </div>
           <RefreshButton onClick={refresh} spinning={loading} />
         </header>
+
+        <div class="activity-toolbar stack-sm">
+          <SegmentedControl
+            options={SEGMENT_OPTIONS}
+            value={segment}
+            onChange={(next) => navigate(routeForSegment(next), true)}
+            ariaLabel="Activity section"
+          />
+
+          {segment === 'sentry' && data && sentryEvents.length > 0 && (
+            <SegmentedControl
+              options={SENTRY_FILTER_OPTIONS}
+              value={sentryFilter}
+              onChange={setSentryFilter}
+              ariaLabel="Filter Sentry events"
+            />
+          )}
+
+          {segment === 'sentry' && parkingFilterId !== null && (
+            <div class="hint-banner">
+              <span>Showing Sentry events from one parking session.</span>
+              <HapticButton class="hint-banner__cta" onClick={() => navigate(ROUTES.sentry, true)}>
+                Show all
+              </HapticButton>
+            </div>
+          )}
+        </div>
 
         {loading && !data && (
           <div class="stack">
@@ -109,13 +318,14 @@ export function TripsView() {
           </div>
         )}
 
-        {error && !data && <ErrorState message="Could not load trips." onRetry={refresh} />}
+        {error && !data && <ErrorState message="Could not load activity." onRetry={refresh} />}
 
-        {data && trips.length === 0 && (
+        {/* --- Drives segment --- */}
+        {data && segment === 'drives' && trips.length === 0 && (
           <EmptyState title="No trips yet" description="Trips appear here after your next drive." />
         )}
 
-        {trips.length > 0 && (
+        {data && segment === 'drives' && trips.length > 0 && (
           <div class="stack">
             {trips.map((trip) => {
               const dur = durationMs(trip.started_at, trip.ended_at);
@@ -124,7 +334,8 @@ export function TripsView() {
                   ? Math.round((trip.start_soc - trip.end_soc) * 10) / 10
                   : null;
               const hasCoords = trip.start_lat !== null && trip.start_lon !== null;
-              const isOpen = activeExpandedId === trip.id;
+              const isOpen = activeExpandedTripId === trip.id;
+              const hasAssisted = typeof trip.assisted_km === 'number' && Number.isFinite(trip.assisted_km);
 
               return (
                 <article key={trip.id} class="card list-card">
@@ -133,7 +344,7 @@ export function TripsView() {
                     class="list-card__btn"
                     disabled={!hasCoords}
                     aria-expanded={hasCoords ? isOpen : undefined}
-                    onClick={() => hasCoords && setExpandedId(isOpen ? null : trip.id)}
+                    onClick={() => hasCoords && setExpandedTripId(isOpen ? null : trip.id)}
                   >
                     <div class="list-card__top">
                       <div>
@@ -151,6 +362,9 @@ export function TripsView() {
                           {typeof trip.wh_per_km === 'number' && (
                             <Badge tone="neutral">{formatNumber(trip.wh_per_km, 'Wh/km', 0)}</Badge>
                           )}
+                          {showAssisted && hasAssisted && typeof trip.assisted_pct === 'number' && (
+                            <Badge tone="accent">{formatNumber(trip.assisted_pct, '%', 0)} assisted</Badge>
+                          )}
                           {trip.status === 'open' && <Badge tone="ok">In progress</Badge>}
                         </div>
                       </div>
@@ -166,6 +380,15 @@ export function TripsView() {
                       </span>
                       {typeof trip.energy_used_kwh === 'number' && (
                         <span>Energy {formatNumber(trip.energy_used_kwh, 'kWh', 1)}</span>
+                      )}
+                      {showAssisted && hasAssisted && (
+                        <span>
+                          Assisted {formatNumber(trip.assisted_km, 'km', 1)}
+                          {typeof trip.assisted_pct === 'number' ? ` (${formatNumber(trip.assisted_pct, '%', 0)})` : ''}
+                        </span>
+                      )}
+                      {showAssisted && !hasAssisted && trip.assisted_reset_detected === 1 && (
+                        <span>Assisted unknown (counter reset)</span>
                       )}
                       <span>
                         Speed{' '}
@@ -199,6 +422,156 @@ export function TripsView() {
                     )}
                   </button>
                   {isOpen && hasCoords && <TripMiniMap trip={trip} />}
+                </article>
+              );
+            })}
+          </div>
+        )}
+
+        {/* --- Parking drain segment --- */}
+        {data && segment === 'parking' && parking.length === 0 && (
+          <EmptyState
+            title="No parking sessions yet"
+            description="Idle drain sessions appear here between drives and charges."
+          />
+        )}
+
+        {data && segment === 'parking' && parking.length > 0 && (
+          <div class="stack">
+            {parking.map((session) => {
+              const durMs =
+                typeof session.duration_s === 'number'
+                  ? session.duration_s * 1000
+                  : durationMs(session.started_at, session.ended_at);
+              const place = placeLabelFor(session.lat, session.lon, session.place_name);
+              const cause = session.likely_cause ?? 'standby';
+
+              return (
+                <article key={session.id} class="card list-card">
+                  <div class="list-card__top">
+                    <div>
+                      <div class="list-card__date">{place}</div>
+                      <div class="list-card__time">
+                        {formatDate(session.started_at)} · {formatTime(session.started_at)} →{' '}
+                        {session.ended_at ? formatTime(session.ended_at) : 'parked now'}
+                      </div>
+                    </div>
+                    <div class="list-card__right">
+                      <span class="list-card__primary num">
+                        {typeof session.energy_lost_kwh === 'number'
+                          ? `-${formatNumber(session.energy_lost_kwh, 'kWh', 1)}`
+                          : MISSING}
+                      </span>
+                      <div class="list-card__badges">
+                        <Badge tone={causeTone(cause)}>{PARKING_CAUSE_LABEL[cause]}</Badge>
+                        {session.status === 'open' && <Badge tone="ok">Parked now</Badge>}
+                        {session.low_confidence && <Badge tone="neutral">Estimated</Badge>}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="list-card__metrics num">
+                    <span>Duration {formatDuration(durMs)}</span>
+                    {typeof session.range_lost_km === 'number' && (
+                      <span>Range -{formatNumber(session.range_lost_km, 'km', 1)}</span>
+                    )}
+                    {typeof session.drain_pct_per_day === 'number' && (
+                      <span>Rate {formatNumber(session.drain_pct_per_day, '%/day', 1)}</span>
+                    )}
+                    {session.start_soc !== null && session.end_soc !== null && (
+                      <span>
+                        Battery {formatNumber(session.start_soc, '%', 0)}→{formatNumber(session.end_soc, '%', 0)}
+                      </span>
+                    )}
+                    {session.sentry_minutes >= 1 && <span>Sentry {formatMinutes(session.sentry_minutes)}</span>}
+                    {session.hvac_minutes >= 1 && (
+                      <span>
+                        {session.overheat_protect_active ? 'Overheat protect' : 'Climate'}{' '}
+                        {formatMinutes(session.hvac_minutes)}
+                      </span>
+                    )}
+                  </div>
+
+                  {session.sentry_events_count > 0 && (
+                    <div class="parking-footer">
+                      <HapticButton
+                        class="chip-btn chip-btn--warn"
+                        onClick={() => navigate(`${ROUTES.sentry}?parking=${session.id}`)}
+                      >
+                        {session.sentry_events_count} Sentry event{session.sentry_events_count === 1 ? '' : 's'} →
+                      </HapticButton>
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        )}
+
+        {/* --- Sentry event log segment --- */}
+        {data && segment === 'sentry' && sentryEvents.length === 0 && (
+          <EmptyState
+            title="No Sentry events yet"
+            description="Sentry Aware and Panic events will appear here with time and location."
+          />
+        )}
+
+        {data && segment === 'sentry' && sentryEvents.length > 0 && filteredSentry.length === 0 && (
+          <EmptyState title="No matching Sentry events" description="Try another filter to see all events." />
+        )}
+
+        {data && segment === 'sentry' && filteredSentry.length > 0 && (
+          <div class="stack">
+            {filteredSentry.map((ev) => {
+              const linkedParking = ev.parking_session_id ? parkingById.get(ev.parking_session_id) : undefined;
+              const place = placeLabelFor(ev.lat, ev.lon, linkedParking?.place_name ?? null);
+              const hasCoords = ev.lat !== null && ev.lon !== null;
+              const isExpanded = expandedSentryId === ev.id;
+              const isHighlighted = highlightedEventId === ev.id;
+
+              return (
+                <article key={ev.id} class={`card list-card${isHighlighted ? ' list-card--highlight' : ''}`}>
+                  <div class="list-card__top">
+                    <div>
+                      <div class="list-card__date">{place}</div>
+                      <div class="list-card__time">
+                        {formatDateTime(ev.ts)} · <RelativeTime iso={ev.ts} />
+                      </div>
+                    </div>
+                    <div class="list-card__right">
+                      <div class="list-card__badges">
+                        <Badge tone={ev.kind === 'panic' ? 'danger' : 'warn'}>
+                          {ev.kind === 'panic' ? 'Sentry Panic' : 'Sentry Aware'}
+                        </Badge>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="list-card__metrics num">
+                    {ev.prev_state && (
+                      <span>
+                        State {ev.prev_state} → {ev.state}
+                      </span>
+                    )}
+                    {hasCoords && ev.lat !== null && ev.lon !== null && (
+                      <span>
+                        {ev.lat.toFixed(4)}, {ev.lon.toFixed(4)}
+                      </span>
+                    )}
+                  </div>
+
+                  {hasCoords && (
+                    <div class="sentry-actions">
+                      <HapticButton class="link-btn" onClick={() => setExpandedSentryId(isExpanded ? null : ev.id)}>
+                        {isExpanded ? 'Hide mini-map' : 'Preview location'}
+                      </HapticButton>
+                      <HapticButton class="link-btn" onClick={() => navigate(`${ROUTES.map}?sentry=${ev.id}`)}>
+                        Show on Map →
+                      </HapticButton>
+                    </div>
+                  )}
+
+                  {isExpanded && hasCoords && <SentryMiniMap event={ev} />}
                 </article>
               );
             })}

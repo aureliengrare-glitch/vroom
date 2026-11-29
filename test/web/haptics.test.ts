@@ -651,13 +651,15 @@ describe('Safari reflected boolean `switch` regression tests (Preact render)', (
       const switches = env.container.findAll(
         (el) => el instanceof MiniInputElement && el.className.split(/\s+/).includes('ios-switch'),
       ) as MiniInputElement[];
-      expect(switches).toHaveLength(1);
+      // 8 notification type toggles + quiet hours + 2 quiet-hours bypasses + Haptics = 12 native switches
+      expect(switches).toHaveLength(12);
 
-      const hapticsSwitch = switches[0] as MiniInputElement;
-      expect(hapticsSwitch.type).toBe('checkbox');
-      expect(hapticsSwitch.hasAttribute('switch')).toBe(true);
-      expect(hapticsSwitch.getAttribute('switch')).toBe('');
-      expect(hapticsSwitch.switch).toBe(true);
+      for (const sw of switches) {
+        expect(sw.type).toBe('checkbox');
+        expect(sw.hasAttribute('switch')).toBe(true);
+        expect(sw.getAttribute('switch')).toBe('');
+        expect(sw.switch).toBe(true);
+      }
     } finally {
       env.cleanup();
     }

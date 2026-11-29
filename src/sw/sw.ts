@@ -7,6 +7,7 @@
  *   intercepted or cached (pass-through to network). Navigations: network first,
  *   fall back to cached "/" when offline. Precached assets: cache first.
  *   Map tiles (cross-origin) are not cached.
+ * - push / notificationclick: display Web Push alerts and deep-link to the relevant screen.
  */
 export {};
 
@@ -14,8 +15,15 @@ declare const self: ServiceWorkerGlobalScope;
 declare const __PRECACHE_MANIFEST__: { version: string; urls: string[] };
 
 const MANIFEST = __PRECACHE_MANIFEST__;
-const CACHE = `shell-v3-${MANIFEST.version}`;
+const CACHE = `shell-v4-${MANIFEST.version}`;
 const NEVER_CACHE = [/^\/api(?:\/|$)/, /^\/auth(?:\/|$)/, /^\/healthz$/];
+
+function safeDeepLink(raw: unknown): string {
+  if (typeof raw !== 'string') return '/';
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\')) return '/';
+  return trimmed;
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -59,4 +67,66 @@ self.addEventListener('fetch', (event) => {
   if (MANIFEST.urls.includes(url.pathname)) {
     event.respondWith((async () => (await caches.match(req, { cacheName: CACHE })) ?? fetch(req))());
   }
+});
+
+self.addEventListener('push', (event) => {
+  let title = 'Vroom';
+  let body = 'New vehicle notification';
+  let url = '/';
+  let tag = 'vroom-notification';
+
+  if (event.data) {
+    try {
+      const parsed = event.data.json() as Record<string, unknown>;
+      if (typeof parsed.title === 'string' && parsed.title.trim()) title = parsed.title.trim();
+      if (typeof parsed.body === 'string' && parsed.body.trim()) body = parsed.body.trim();
+      url = safeDeepLink(parsed.url);
+      if (typeof parsed.tag === 'string' && parsed.tag.trim()) tag = parsed.tag.trim();
+    } catch {
+      const text = event.data.text();
+      if (text?.trim()) body = text.trim();
+    }
+  }
+
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      icon: '/icons/icon-192.png',
+      badge: '/icons/icon-192.png',
+      tag,
+      data: { url },
+    }),
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const data = event.notification.data as { url?: unknown } | undefined;
+  const targetPath = safeDeepLink(data?.url);
+  const targetUrl = new URL(targetPath, self.location.origin).toString();
+
+  event.waitUntil(
+    (async () => {
+      const windowClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      for (const client of windowClients) {
+        if (new URL(client.url).origin === self.location.origin) {
+          client.postMessage({ type: 'vroom:navigate', url: targetPath });
+          if ('focus' in client) {
+            await client.focus();
+          }
+          if ('navigate' in client && typeof client.navigate === 'function') {
+            try {
+              await client.navigate(targetUrl);
+            } catch {
+              // Some WebKit builds ignore navigate on an active PWA window; postMessage already routed it.
+            }
+          }
+          return;
+        }
+      }
+      if (typeof self.clients.openWindow === 'function') {
+        await self.clients.openWindow(targetUrl);
+      }
+    })(),
+  );
 });

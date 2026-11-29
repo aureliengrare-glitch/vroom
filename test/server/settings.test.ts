@@ -110,6 +110,30 @@ describe('validateSettingsPatch', () => {
     expect(validateSettingsPatch({ homePricePerKwh: null }).ok).toBe(true);
     expect(validateSettingsPatch({}).ok).toBe(true);
   });
+
+  it('validates notification preferences patches and rejects bad times or out-of-range thresholds', () => {
+    const ok = validateSettingsPatch({
+      notifications: {
+        types: { sentry: false, windows_rain: true },
+        unlockedAfterMinutes: 15,
+        notPluggedInTime: '21:30',
+        notPluggedInBelowSoc: null,
+        lowBatteryPercent: 15,
+        rainProbabilityPercent: 60,
+        quietHoursEnabled: true,
+        quietHoursStart: '23:00',
+        quietHoursEnd: '06:30',
+        bypassQuietSentryPanic: true,
+        bypassQuietCarUnlocked: true,
+      },
+    });
+    expect(ok.ok).toBe(true);
+
+    expect(validateSettingsPatch({ notifications: { quietHoursStart: '25:00' } }).ok).toBe(false);
+    expect(validateSettingsPatch({ notifications: { lowBatteryPercent: 80 } }).ok).toBe(false);
+    expect(validateSettingsPatch({ notifications: { unlockedAfterMinutes: 0 } }).ok).toBe(false);
+    expect(validateSettingsPatch({ notifications: { types: { nope: true } } }).ok).toBe(false);
+  });
 });
 
 describe('validateChargeCost', () => {

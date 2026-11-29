@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import re
 import sqlite3
@@ -100,7 +101,38 @@ COLUMN_MIGRATIONS = (
     ("charges", "pack_current_a", "REAL"),
     ("charges", "charge_amps", "REAL"),
     ("charges", "phases", "INTEGER"),
+    # Assisted-driving km per trip (v0.4.0+, HW4 / firmware 2025.44.25.5+).
+    # Raw MilesSinceReset / SelfDrivingMilesSinceReset boundaries stay internal; derived km/% are
+    # exposed via /trips.
+    ("trips", "start_miles_since_reset", "REAL"),
+    ("trips", "end_miles_since_reset", "REAL"),
+    ("trips", "start_self_driving_miles", "REAL"),
+    ("trips", "end_self_driving_miles", "REAL"),
+    ("trips", "assisted_km", "REAL"),
+    ("trips", "assisted_pct", "REAL"),
+    ("trips", "assisted_reset_detected", "INTEGER"),
 )
+
+# Parking session constants (v0.4.0+).
+SENTRY_ACTIVE_STATES = {"armed", "aware", "panic", "quiet"}
+SENTRY_ALERT_KINDS = ("aware", "panic")
+HVAC_ACTIVE_STATES = {"on", "precondition", "overheatprotect"}
+PARKING_TRACKED_SIGNALS = {
+    "SentryMode",
+    "HvacPower",
+    "CabinOverheatProtectionMode",
+    "Soc",
+    "BatteryLevel",
+    "EnergyRemaining",
+    "RatedRange",
+    "EstBatteryRange",
+    "Location",
+}
+# Ignore trivial micro-stops (< 5 min) unless a Sentry event occurred during them.
+MIN_PARKING_DURATION_SECONDS = 300
+# Require at least 30 min before extrapolating %/day drain rate.
+MIN_DRAIN_RATE_DURATION_SECONDS = 1800
+DEST_PLACE_MATCH_METRES = 250.0
 
 # Battery health snapshot: one row per UTC day, kept from the highest-SOC sample of the day
 # (>= BATTERY_SNAPSHOT_MIN_SOC) so the "range at 100 %" estimate is not skewed by low-pack samples.
@@ -120,13 +152,24 @@ TRIP_API_COLUMNS = (
     "id", "vin", "started_at", "ended_at", "start_lat", "start_lon", "end_lat", "end_lon",
     "start_odometer_km", "end_odometer_km", "distance_km", "start_soc", "end_soc",
     "max_speed_kmh", "avg_speed_kmh", "energy_used_kwh", "wh_per_km", "avg_outside_temp_c",
-    "dest_name", "dest_lat", "dest_lon", "status",
+    "dest_name", "dest_lat", "dest_lon", "assisted_km", "assisted_pct", "assisted_reset_detected",
+    "status",
 )
 CHARGE_API_COLUMNS = (
     "id", "vin", "started_at", "ended_at", "start_soc", "end_soc", "energy_added_kwh",
     "max_power_kw", "avg_power_kw", "charger_type", "charger_class", "fast_charger_type",
     "cable_type", "peak_voltage_v", "pack_voltage_v", "pack_current_a", "charge_amps", "phases",
     "lat", "lon", "status",
+)
+PARKING_API_COLUMNS = (
+    "id", "vin", "started_at", "ended_at", "lat", "lon", "place_name",
+    "start_soc", "end_soc", "start_energy_kwh", "end_energy_kwh", "energy_lost_kwh",
+    "start_rated_range_km", "end_rated_range_km", "range_lost_km", "duration_s",
+    "drain_pct_per_day", "sentry_minutes", "hvac_minutes", "overheat_protect_active",
+    "low_confidence", "likely_cause", "status",
+)
+SENTRY_API_COLUMNS = (
+    "id", "vin", "ts", "kind", "prev_state", "state", "lat", "lon", "parking_session_id",
 )
 
 _db_lock = threading.Lock()
@@ -395,6 +438,51 @@ def connect_db() -> sqlite3.Connection:
             battery_heater_on INTEGER,
             PRIMARY KEY (vin, day)
         );
+
+        CREATE TABLE IF NOT EXISTS parking_sessions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            vin TEXT NOT NULL,
+            started_at TEXT NOT NULL,
+            ended_at TEXT,
+            lat REAL,
+            lon REAL,
+            place_name TEXT,
+            start_soc REAL,
+            end_soc REAL,
+            start_energy_kwh REAL,
+            end_energy_kwh REAL,
+            energy_lost_kwh REAL,
+            start_rated_range_km REAL,
+            end_rated_range_km REAL,
+            range_lost_km REAL,
+            duration_s INTEGER,
+            drain_pct_per_day REAL,
+            sentry_minutes REAL NOT NULL DEFAULT 0,
+            hvac_minutes REAL NOT NULL DEFAULT 0,
+            overheat_protect_active INTEGER NOT NULL DEFAULT 0,
+            sample_count INTEGER NOT NULL DEFAULT 0,
+            low_confidence INTEGER NOT NULL DEFAULT 0,
+            likely_cause TEXT,
+            status TEXT NOT NULL,
+            _last_sample_at TEXT,
+            _last_sentry_on INTEGER NOT NULL DEFAULT 0,
+            _last_hvac_on INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS idx_parking_vin_started ON parking_sessions (vin, started_at);
+
+        CREATE TABLE IF NOT EXISTS sentry_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            vin TEXT NOT NULL,
+            ts TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            prev_state TEXT,
+            state TEXT NOT NULL,
+            lat REAL,
+            lon REAL,
+            parking_session_id INTEGER REFERENCES parking_sessions(id) ON DELETE SET NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_sentry_vin_ts ON sentry_events (vin, ts);
+        CREATE INDEX IF NOT EXISTS idx_sentry_parking ON sentry_events (parking_session_id);
         """
     )
     migrate_schema(conn)
@@ -461,21 +549,345 @@ def open_charge(vin: str) -> sqlite3.Row | None:
     ).fetchone()
 
 
+def open_parking(vin: str) -> sqlite3.Row | None:
+    return db().execute(
+        "SELECT * FROM parking_sessions WHERE vin=? AND status='open' ORDER BY id DESC LIMIT 1",
+        (vin,),
+    ).fetchone()
+
+
+def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    r = 6_371_000.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2.0) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2.0) ** 2
+    return 2.0 * r * math.asin(min(1.0, math.sqrt(a)))
+
+
+def normalize_sentry_state(value: Any) -> str | None:
+    raw = to_text(value).strip()
+    if not raw:
+        return None
+    stripped = strip_enum_prefix(raw, "SentryModeState")
+    key = stripped.lower()
+    mapping = {
+        "off": "Off",
+        "idle": "Idle",
+        "armed": "Armed",
+        "aware": "Aware",
+        "panic": "Panic",
+        "quiet": "Quiet",
+    }
+    return mapping.get(key)
+
+
+def normalize_hvac_power(value: Any) -> str | None:
+    raw = to_text(value).strip()
+    if not raw:
+        return None
+    stripped = strip_enum_prefix(raw, "HvacPowerState")
+    key = stripped.lower()
+    mapping = {
+        "off": "Off",
+        "on": "On",
+        "precondition": "Precondition",
+        "overheatprotect": "OverheatProtect",
+    }
+    return mapping.get(key)
+
+
+def is_sentry_on(state: str | None) -> bool:
+    return state is not None and state.lower() in SENTRY_ACTIVE_STATES
+
+
+def is_hvac_on(state: str | None) -> bool:
+    return state is not None and state.lower() in HVAC_ACTIVE_STATES
+
+
+def derive_parking_cause(sentry_minutes: float, hvac_minutes: float, overheat_protect_active: bool) -> str:
+    """Estimate the primary cause of idle drain during a parking session."""
+    hvac_kwh = (hvac_minutes / 60.0) * 2.0
+    sentry_kwh = (sentry_minutes / 60.0) * 0.25
+    if overheat_protect_active and (hvac_minutes >= 5.0 or sentry_minutes < 15.0 or hvac_kwh >= sentry_kwh):
+        return "overheat_protection"
+    if hvac_minutes >= 10.0 and hvac_kwh >= sentry_kwh:
+        return "climate"
+    if sentry_minutes >= 15.0:
+        return "sentry"
+    return "standby"
+
+
+def compute_parking_drain(
+    start_soc: float | None,
+    end_soc: float | None,
+    start_energy: float | None,
+    end_energy: float | None,
+    start_range_km: float | None,
+    end_range_km: float | None,
+    nominal_pack: float | None,
+    duration_s: int,
+    sample_count: int,
+) -> tuple[float | None, float | None, float | None, int]:
+    """Return (energy_lost_kwh, range_lost_km, drain_pct_per_day, low_confidence)."""
+    low_confidence = 0
+    energy_lost: float | None = None
+    if start_energy is not None and end_energy is not None:
+        raw_delta = start_energy - end_energy
+        if raw_delta < -0.5:
+            # Significant BMS cold-soak / temperature rebound makes exact drain uncertain.
+            low_confidence = 1
+        energy_lost = max(0.0, round(raw_delta, 3))
+    else:
+        low_confidence = 1
+        if start_soc is not None and end_soc is not None and nominal_pack:
+            raw_soc_kwh = (start_soc - end_soc) / 100.0 * nominal_pack
+            energy_lost = max(0.0, round(raw_soc_kwh, 3))
+
+    if sample_count == 0:
+        # Car stayed asleep between boundaries; interpolated across the full gap.
+        low_confidence = 1
+
+    range_lost: float | None = None
+    if start_range_km is not None and end_range_km is not None:
+        range_lost = max(0.0, round(start_range_km - end_range_km, 1))
+
+    drain_pct_per_day: float | None = None
+    if start_soc is not None and end_soc is not None and duration_s >= MIN_DRAIN_RATE_DURATION_SECONDS:
+        days = duration_s / 86400.0
+        drain_pct_per_day = max(0.0, round((start_soc - end_soc) / days, 2))
+
+    return energy_lost, range_lost, drain_pct_per_day, low_confidence
+
+
+def start_parking(vin: str, ts: datetime, place_name: str | None = None) -> None:
+    if open_parking(vin) or open_trip(vin) or open_charge(vin):
+        return
+    lat, lon = latest_location(vin)
+    soc = latest_num(vin, "Soc", "BatteryLevel")
+    energy = latest_num(vin, "EnergyRemaining")
+    rated_mi = latest_num(vin, "RatedRange")
+    est_mi = latest_num(vin, "EstBatteryRange")
+    range_km = miles_to_km(rated_mi if rated_mi is not None else est_mi)
+    sentry_state = normalize_sentry_state(latest_text(vin, "SentryMode"))
+    hvac_state = normalize_hvac_power(latest_text(vin, "HvacPower"))
+    sentry_on = 1 if is_sentry_on(sentry_state) else 0
+    hvac_on = 1 if is_hvac_on(hvac_state) else 0
+    overheat = 1 if hvac_state == "OverheatProtect" else 0
+    now_iso = iso(ts)
+    db().execute(
+        """
+        INSERT INTO parking_sessions (
+            vin, started_at, lat, lon, place_name, start_soc, start_energy_kwh,
+            start_rated_range_km, sentry_minutes, hvac_minutes, overheat_protect_active,
+            sample_count, low_confidence, likely_cause, status,
+            _last_sample_at, _last_sentry_on, _last_hvac_on
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, 0, 0, ?, 'open', ?, ?, ?)
+        """,
+        (
+            vin, now_iso, lat, lon, place_name, soc, energy,
+            None if range_km is None else round(range_km, 1),
+            overheat, derive_parking_cause(0.0, 0.0, bool(overheat)),
+            now_iso, sentry_on, hvac_on,
+        ),
+    )
+    LOG.info("parking started vin=%s at=%s", vin, now_iso)
+
+
+def update_parking_metrics(vin: str, ts: datetime, signal: str, text: str) -> None:
+    session = open_parking(vin)
+    if not session:
+        return
+    last_at = parse_ts(session["_last_sample_at"] or session["started_at"])
+    dt_min = max(0.0, (ts - last_at).total_seconds() / 60.0)
+    sentry_min = float(session["sentry_minutes"] or 0.0)
+    hvac_min = float(session["hvac_minutes"] or 0.0)
+    if session["_last_sentry_on"]:
+        sentry_min += dt_min
+    if session["_last_hvac_on"]:
+        hvac_min += dt_min
+
+    sentry_on = int(session["_last_sentry_on"] or 0)
+    hvac_on = int(session["_last_hvac_on"] or 0)
+    overheat = int(session["overheat_protect_active"] or 0)
+    if signal == "SentryMode":
+        s = normalize_sentry_state(text)
+        if s is not None:
+            sentry_on = 1 if is_sentry_on(s) else 0
+    elif signal == "HvacPower":
+        h = normalize_hvac_power(text)
+        if h is not None:
+            hvac_on = 1 if is_hvac_on(h) else 0
+            if h == "OverheatProtect":
+                overheat = 1
+
+    lat, lon = session["lat"], session["lon"]
+    if (lat is None or lon is None) and signal == "Location":
+        new_lat, new_lon = extract_location(text)
+        if new_lat is not None and new_lon is not None:
+            lat, lon = new_lat, new_lon
+
+    cause = derive_parking_cause(sentry_min, hvac_min, bool(overheat))
+    db().execute(
+        """
+        UPDATE parking_sessions SET
+            lat=?, lon=?, sentry_minutes=?, hvac_minutes=?, overheat_protect_active=?,
+            sample_count=sample_count + 1, likely_cause=?,
+            _last_sample_at=?, _last_sentry_on=?, _last_hvac_on=?
+        WHERE id=?
+        """,
+        (
+            lat, lon, round(sentry_min, 2), round(hvac_min, 2), overheat, cause,
+            iso(ts), sentry_on, hvac_on, session["id"],
+        ),
+    )
+
+
+def finish_parking(vin: str, ts: datetime) -> None:
+    session = open_parking(vin)
+    if not session:
+        return
+    started = parse_ts(session["started_at"])
+    duration_s = max(0, int((ts - started).total_seconds()))
+    sentry_count = db().execute(
+        "SELECT COUNT(*) AS n FROM sentry_events WHERE parking_session_id=? AND kind IN ('aware', 'panic')",
+        (session["id"],),
+    ).fetchone()["n"]
+    if duration_s < MIN_PARKING_DURATION_SECONDS and sentry_count == 0:
+        db().execute("DELETE FROM parking_sessions WHERE id=?", (session["id"],))
+        return
+
+    last_at = parse_ts(session["_last_sample_at"] or session["started_at"])
+    dt_min = max(0.0, (ts - last_at).total_seconds() / 60.0)
+    sentry_min = float(session["sentry_minutes"] or 0.0) + (dt_min if session["_last_sentry_on"] else 0.0)
+    hvac_min = float(session["hvac_minutes"] or 0.0) + (dt_min if session["_last_hvac_on"] else 0.0)
+    overheat = bool(session["overheat_protect_active"])
+
+    end_soc = latest_num(vin, "Soc", "BatteryLevel")
+    end_energy = latest_num(vin, "EnergyRemaining")
+    rated_mi = latest_num(vin, "RatedRange")
+    est_mi = latest_num(vin, "EstBatteryRange")
+    end_range_km = miles_to_km(rated_mi if rated_mi is not None else est_mi)
+    if end_range_km is not None:
+        end_range_km = round(end_range_km, 1)
+    nominal_pack = latest_num(vin, "NominalFullPackEnergyKwh")
+
+    energy_lost, range_lost, drain_pct_per_day, low_confidence = compute_parking_drain(
+        session["start_soc"], end_soc,
+        session["start_energy_kwh"], end_energy,
+        session["start_rated_range_km"], end_range_km,
+        nominal_pack, duration_s, int(session["sample_count"] or 0),
+    )
+    cause = derive_parking_cause(sentry_min, hvac_min, overheat)
+    db().execute(
+        """
+        UPDATE parking_sessions SET
+            ended_at=?, end_soc=?, end_energy_kwh=?, energy_lost_kwh=?,
+            end_rated_range_km=?, range_lost_km=?, duration_s=?, drain_pct_per_day=?,
+            sentry_minutes=?, hvac_minutes=?, low_confidence=?, likely_cause=?,
+            status='closed', _last_sample_at=?
+        WHERE id=?
+        """,
+        (
+            iso(ts), end_soc, end_energy, energy_lost, end_range_km, range_lost, duration_s,
+            drain_pct_per_day, round(sentry_min, 2), round(hvac_min, 2), low_confidence, cause,
+            iso(ts), session["id"],
+        ),
+    )
+    LOG.info(
+        "parking ended vin=%s id=%s duration_s=%s energy_lost=%s cause=%s",
+        vin, session["id"], duration_s, energy_lost, cause,
+    )
+
+
+def record_sentry_transition(vin: str, text: str, ts: datetime) -> None:
+    new_state = normalize_sentry_state(text)
+    if not new_state:
+        return
+    prev_state = latest_text(vin, "_sentry_prev_state")
+    if prev_state == new_state:
+        return
+    lat, lon = latest_location(vin)
+    session = open_parking(vin)
+    parking_id = session["id"] if session else None
+    db().execute(
+        """
+        INSERT INTO sentry_events (vin, ts, kind, prev_state, state, lat, lon, parking_session_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (vin, iso(ts), new_state.lower(), prev_state, new_state, lat, lon, parking_id),
+    )
+    upsert_latest(vin, "_sentry_prev_state", new_state, None, ts)
+
+
+def compute_assisted_driving(
+    start_msr: float | None,
+    end_msr: float | None,
+    start_sd: float | None,
+    end_sd: float | None,
+    distance_km: float | None,
+) -> tuple[float | None, float | None, int | None]:
+    """Compute (assisted_km, assisted_pct, assisted_reset_detected) from MilesSinceReset &
+    SelfDrivingMilesSinceReset (fields 258-259, firmware 2025.44.25.5+, HW4). Returns all None
+    when the vehicle has never reported SelfDrivingMilesSinceReset."""
+    if start_sd is None or end_sd is None:
+        return None, None, None
+    sd_reset = end_sd < start_sd
+    msr_reset = start_msr is not None and end_msr is not None and end_msr < start_msr
+    if sd_reset or msr_reset:
+        # Counter was reset between trip boundaries. If both counters reset right at the start of
+        # the trip (post-reset total miles cover >= 90% of trip distance), use the post-reset value;
+        # otherwise mark assisted distance/pct unknown while keeping reset=1.
+        if (
+            msr_reset
+            and sd_reset
+            and end_msr is not None
+            and end_msr > 0
+            and end_sd >= 0
+            and end_sd <= end_msr
+        ):
+            post_reset_total_km = miles_to_km(end_msr)
+            if distance_km is None or (post_reset_total_km is not None and post_reset_total_km >= distance_km * 0.9):
+                assisted_km = round(miles_to_km(end_sd) or 0.0, 2)
+                assisted_pct = round(min(100.0, max(0.0, (end_sd / end_msr) * 100.0)), 1)
+                return assisted_km, assisted_pct, 1
+        return None, None, 1
+
+    delta_sd_km = miles_to_km(end_sd - start_sd)
+    if delta_sd_km is None:
+        return None, None, None
+    delta_msr_km = (
+        miles_to_km(end_msr - start_msr)
+        if start_msr is not None and end_msr is not None and end_msr >= start_msr
+        else None
+    )
+    total_km = delta_msr_km if (delta_msr_km is not None and delta_msr_km > 0) else distance_km
+    if total_km is not None and total_km > 0:
+        clamped = min(max(0.0, delta_sd_km), total_km)
+        pct = round(min(100.0, max(0.0, (clamped / total_km) * 100.0)), 1)
+        return round(clamped, 2), pct, 0
+    return round(max(0.0, delta_sd_km), 2), None, 0
+
+
 def start_trip(vin: str, ts: datetime) -> None:
     if open_trip(vin):
         return
+    finish_parking(vin, ts)
     lat, lon = latest_location(vin)
     odo = miles_to_km(latest_num(vin, "Odometer"))
     soc = latest_num(vin, "Soc", "BatteryLevel")
     energy = latest_num(vin, "EnergyRemaining")
+    msr = latest_num(vin, "MilesSinceReset")
+    sd_miles = latest_num(vin, "SelfDrivingMilesSinceReset")
     db().execute(
         """
         INSERT INTO trips (
             vin, started_at, start_lat, start_lon, start_odometer_km, start_soc,
-            start_energy_kwh, max_speed_kmh, status
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 0.0, 'open')
+            start_energy_kwh, start_miles_since_reset, start_self_driving_miles,
+            max_speed_kmh, status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0.0, 'open')
         """,
-        (vin, iso(ts), lat, lon, odo, soc, energy),
+        (vin, iso(ts), lat, lon, odo, soc, energy, msr, sd_miles),
     )
     LOG.info("trip started vin=%s at=%s", vin, iso(ts))
 
@@ -500,6 +912,8 @@ def finish_trip(vin: str, ts: datetime) -> None:
     odo = miles_to_km(latest_num(vin, "Odometer"))
     soc = latest_num(vin, "Soc", "BatteryLevel")
     energy = latest_num(vin, "EnergyRemaining")
+    end_msr = latest_num(vin, "MilesSinceReset")
+    end_sd = latest_num(vin, "SelfDrivingMilesSinceReset")
     start_odo = trip["start_odometer_km"]
     distance = None
     if odo is not None and start_odo is not None and odo >= start_odo:
@@ -519,21 +933,42 @@ def finish_trip(vin: str, ts: datetime) -> None:
     temp_sum, temp_count = trip["outside_temp_sum"], trip["outside_temp_count"]
     avg_temp = round(temp_sum / temp_count, 1) if temp_sum is not None and temp_count else None
 
+    assisted_km, assisted_pct, assisted_reset = compute_assisted_driving(
+        trip["start_miles_since_reset"],
+        end_msr,
+        trip["start_self_driving_miles"],
+        end_sd,
+        distance,
+    )
+
     db().execute(
         """
         UPDATE trips SET ended_at=?, end_lat=?, end_lon=?, end_odometer_km=?,
             distance_km=?, end_soc=?, end_energy_kwh=?, energy_used_kwh=?, wh_per_km=?,
-            avg_speed_kmh=?, avg_outside_temp_c=?, status='closed'
+            avg_speed_kmh=?, avg_outside_temp_c=?,
+            end_miles_since_reset=?, end_self_driving_miles=?,
+            assisted_km=?, assisted_pct=?, assisted_reset_detected=?,
+            status='closed'
         WHERE id=?
         """,
         (
             iso(ts), lat, lon, odo, distance, soc, energy, energy_used, wh_per_km, avg_speed, avg_temp,
+            end_msr, end_sd, assisted_km, assisted_pct, assisted_reset,
             trip["id"],
         ),
     )
     LOG.info(
         "trip ended vin=%s id=%s distance_km=%s energy_kwh=%s", vin, trip["id"], distance, energy_used
     )
+    # Reuse destination name for the parking session when the car stopped at its navigated destination.
+    place_name = None
+    if trip["dest_name"]:
+        dlat, dlon = trip["dest_lat"], trip["dest_lon"]
+        if lat is None or lon is None or dlat is None or dlon is None:
+            place_name = trip["dest_name"]
+        elif haversine_m(lat, lon, dlat, dlon) <= DEST_PLACE_MATCH_METRES:
+            place_name = trip["dest_name"]
+    start_parking(vin, ts, place_name=place_name)
 
 
 def maybe_start_or_extend_trip(vin: str, ts: datetime, speed_mph: float | None, gear: str | None) -> None:
@@ -550,6 +985,8 @@ def maybe_start_or_extend_trip(vin: str, ts: datetime, speed_mph: float | None, 
         return
     trip = open_trip(vin)
     if not trip:
+        if parked:
+            start_parking(vin, ts)
         return
     if parked or stopped:
         last = db().execute(
@@ -611,6 +1048,7 @@ def update_trip_destination(vin: str, signal: str, text: str) -> None:
 def start_charge(vin: str, ts: datetime) -> None:
     if open_charge(vin):
         return
+    finish_parking(vin, ts)
     lat, lon = latest_location(vin)
     soc = latest_num(vin, "Soc", "BatteryLevel")
     db().execute(
@@ -666,6 +1104,7 @@ def finish_charge(vin: str, ts: datetime) -> None:
         charge["energy_added_kwh"],
         charger_class,
     )
+    start_parking(vin, ts)
 
 
 def update_charge_metrics(vin: str, signal: str, number: float | None, text: str | None = None) -> None:
@@ -779,6 +1218,12 @@ def store_event(vin: str, signal: str, value: Any, ts: datetime, raw: Any) -> No
         if number is not None and signal.endswith("Power") and number > 1 and not open_charge(vin):
             start_charge(vin, ts)
         update_charge_metrics(vin, signal, number, text or None)
+
+    if signal == "SentryMode" and not invalid:
+        record_sentry_transition(vin, text, ts)
+
+    if signal in PARKING_TRACKED_SIGNALS and not invalid:
+        update_parking_metrics(vin, ts, signal, text)
 
     if signal in BATTERY_SNAPSHOT_SIGNALS:
         maybe_snapshot_battery(vin, ts)
@@ -1044,6 +1489,62 @@ class ApiHandler(BaseHTTPRequestHandler):
                         (vin, self._limit(params, default=365, max_n=3650)),
                     ).fetchall()
                     return self._send(200, {"vin": vin, "days": [row_to_dict(r) for r in rows]})
+                if path == "/parking":
+                    rows = db().execute(
+                        f"SELECT {', '.join('p.' + c for c in PARKING_API_COLUMNS)}, "
+                        "p.sample_count, p._last_sample_at, p._last_sentry_on, p._last_hvac_on, "
+                        "(SELECT COUNT(*) FROM sentry_events se "
+                        " WHERE se.parking_session_id = p.id AND se.kind IN ('aware', 'panic')) AS sentry_events_count "
+                        "FROM parking_sessions p WHERE p.vin=? ORDER BY p.started_at DESC LIMIT ?",
+                        (vin, limit),
+                    ).fetchall()
+                    now_dt = utcnow()
+                    sessions = []
+                    for r in rows:
+                        d = {c: r[c] for c in PARKING_API_COLUMNS}
+                        d["sentry_events_count"] = int(r["sentry_events_count"] or 0)
+                        d["overheat_protect_active"] = bool(r["overheat_protect_active"])
+                        d["low_confidence"] = bool(r["low_confidence"])
+                        if r["status"] == "open":
+                            started = parse_ts(r["started_at"])
+                            dur_s = max(0, int((now_dt - started).total_seconds()))
+                            last_at = parse_ts(r["_last_sample_at"] or r["started_at"])
+                            extra_min = max(0.0, (now_dt - last_at).total_seconds() / 60.0)
+                            s_min = float(r["sentry_minutes"] or 0.0) + (extra_min if r["_last_sentry_on"] else 0.0)
+                            h_min = float(r["hvac_minutes"] or 0.0) + (extra_min if r["_last_hvac_on"] else 0.0)
+                            cur_soc = latest_num(vin, "Soc", "BatteryLevel")
+                            cur_energy = latest_num(vin, "EnergyRemaining")
+                            rated_mi = latest_num(vin, "RatedRange")
+                            est_mi = latest_num(vin, "EstBatteryRange")
+                            cur_range = miles_to_km(rated_mi if rated_mi is not None else est_mi)
+                            if cur_range is not None:
+                                cur_range = round(cur_range, 1)
+                            e_lost, r_lost, pct_day, low_conf = compute_parking_drain(
+                                r["start_soc"], cur_soc, r["start_energy_kwh"], cur_energy,
+                                r["start_rated_range_km"], cur_range,
+                                latest_num(vin, "NominalFullPackEnergyKwh"), dur_s,
+                                int(r["sample_count"] or 0),
+                            )
+                            d["end_soc"] = cur_soc
+                            d["end_energy_kwh"] = cur_energy
+                            d["energy_lost_kwh"] = e_lost
+                            d["end_rated_range_km"] = cur_range
+                            d["range_lost_km"] = r_lost
+                            d["duration_s"] = dur_s
+                            d["drain_pct_per_day"] = pct_day
+                            d["sentry_minutes"] = round(s_min, 2)
+                            d["hvac_minutes"] = round(h_min, 2)
+                            d["low_confidence"] = bool(low_conf)
+                            d["likely_cause"] = derive_parking_cause(s_min, h_min, d["overheat_protect_active"])
+                        sessions.append(d)
+                    return self._send(200, {"vin": vin, "sessions": sessions})
+                if path == "/sentry":
+                    rows = db().execute(
+                        f"SELECT {', '.join(SENTRY_API_COLUMNS)} FROM sentry_events "
+                        "WHERE vin=? AND kind IN ('aware', 'panic') ORDER BY ts DESC, id DESC LIMIT ?",
+                        (vin, limit),
+                    ).fetchall()
+                    return self._send(200, {"vin": vin, "events": [row_to_dict(r) for r in rows]})
                 if path == "/latest":
                     rows = db().execute(
                         "SELECT signal_name, value_text, value_num, updated_at FROM vehicle_latest "

@@ -6,6 +6,8 @@ export const ROUTES = {
   car: '/',
   map: '/map',
   trips: '/trips',
+  parking: '/parking',
+  sentry: '/sentry',
   charging: '/charging',
   /** Legacy alias kept working; normalized to /charging on load. */
   charges: '/charges',
@@ -23,6 +25,16 @@ function normalize(pathname: string): RoutePath {
   return (KNOWN.has(pathname) ? pathname : ROUTES.car) as RoutePath;
 }
 
+function splitTarget(rawTarget: string): { path: RoutePath; search: string; hash: string } {
+  const hashIdx = rawTarget.indexOf('#');
+  const hash = hashIdx >= 0 ? rawTarget.slice(hashIdx) : '';
+  const withoutHash = hashIdx >= 0 ? rawTarget.slice(0, hashIdx) : rawTarget;
+  const queryIdx = withoutHash.indexOf('?');
+  const search = queryIdx >= 0 ? withoutHash.slice(queryIdx) : '';
+  const pathname = queryIdx >= 0 ? withoutHash.slice(0, queryIdx) : withoutHash;
+  return { path: normalize(pathname), search, hash };
+}
+
 function current(): RoutePath {
   return normalize(location.pathname);
 }
@@ -35,13 +47,18 @@ type DocumentWithViewTransition = Document & {
   startViewTransition?: (cb: () => void) => unknown;
 };
 
-export function navigate(path: RoutePath, replace = false): void {
-  const target = normalize(path);
-  if (location.pathname === target && !replace) return;
+/**
+ * Navigate to an in-app route (supports optional ?query and #hash for push notification deep links).
+ */
+export function navigate(target: string, replace = false): void {
+  const { path, search, hash } = splitTarget(target);
+  const full = `${path}${search}${hash}`;
+  const currentFull = `${location.pathname}${location.search}${location.hash}`;
+  if (currentFull === full && !replace) return;
 
   const commit = () => {
-    if (replace) history.replaceState(null, '', target);
-    else history.pushState(null, '', target);
+    if (replace) history.replaceState(null, '', full);
+    else history.pushState(null, '', full);
     dispatchEvent(new PopStateEvent('popstate'));
   };
 
@@ -62,11 +79,22 @@ export function useRoute(): RoutePath {
   useEffect(() => {
     // Normalize legacy /charges URL in the address bar without creating an extra history entry.
     if (location.pathname === ROUTES.charges) {
-      history.replaceState(null, '', ROUTES.charging);
+      history.replaceState(null, '', `${ROUTES.charging}${location.search}${location.hash}`);
     }
     const onPop = () => setRoute(current());
     addEventListener('popstate', onPop);
     return () => removeEventListener('popstate', onPop);
   }, []);
   return route;
+}
+
+/** Reactive location search string (`?foo=bar`) updated on popstate / navigate(). */
+export function useLocationSearch(): string {
+  const [search, setSearch] = useState<string>(() => (typeof location !== 'undefined' ? location.search : ''));
+  useEffect(() => {
+    const onPop = () => setSearch(location.search);
+    addEventListener('popstate', onPop);
+    return () => removeEventListener('popstate', onPop);
+  }, []);
+  return search;
 }
