@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Navigation destination from Tesla Fleet Telemetry. Trips record the last destination set while driving (`dest_name`, `dest_lat`, `dest_lon`): the Trips list shows its name and the mini-map a destination marker. The Status screen shows a Navigation card (destination, ETA, distance, battery on arrival, traffic delay) while a route is active.
+- The telemetry ingestor streams `DestinationName`, `DestinationLocation`, `MinutesToArrival`, `MilesToArrival`, `ExpectedEnergyPercentAtTripArrival` and `RouteTrafficMinutesDelay`, drops stale values when Tesla reports them invalid, adds the destination columns to existing databases, and is covered by unit tests in CI. Destinations appear once the ingestor is deployed and the updated `fleet_telemetry_config` has been pushed to the vehicle (see `telemetry/README.md`).
+
 ## [0.1.0] - 2026-11-29
 
 First public release of Vroom, a self-hosted PWA dashboard for Tesla vehicles only. It does not work with other car brands. Vroom is an independent project, not affiliated with or endorsed by Tesla, Inc.

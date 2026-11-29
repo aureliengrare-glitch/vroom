@@ -47,6 +47,10 @@ export interface Trip {
   start_soc: number | null;
   end_soc: number | null;
   max_speed_kmh: number | null;
+  /** Last valid navigation destination seen during the trip; null when none was set. */
+  dest_name: string | null;
+  dest_lat: number | null;
+  dest_lon: number | null;
   status: RecordStatus;
 }
 

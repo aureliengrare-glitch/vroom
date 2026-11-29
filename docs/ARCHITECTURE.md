@@ -257,15 +257,15 @@ SHA-256 without salt is correct here: the inputs are 256-bit random values, so t
 
 ### 8.2 Views
 
-| View          | Data                                                | Content                                                                                                                                                                                            |
-| ------------- | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Status (Live) | `/api/latest` every 30 s                            | Battery % (big) + charge limit, range km, charge state + power kW (AC/DC) + time to full, locked, sentry, inside/outside °C, gear + speed km/h, firmware, odometer km, alerts, "Updated 2 min ago" |
-| Map           | `/api/latest` (Location)                            | MapLibre GL, OpenFreeMap `dark` vector style, CSS-styled marker on the car (red dot + halo, no image marker), "Recenter" button, last update time                                                  |
-| Trips         | `/api/trips?limit=200`                              | List: date, start→end time, duration, distance km, SOC used (`start_soc - end_soc` %), max speed; open trip badged "In progress"; optional mini map per trip on tap                                |
-| Charges       | `/api/charges?limit=200`                            | List: date, duration, kWh added, max kW, AC/DC badge, SOC from→to                                                                                                                                  |
-| Stats         | `/api/events?signal=Soc&limit=1000`, trips, charges | SOC over time (line), km per day / per week (bars), kWh per week (bars)                                                                                                                            |
-| Login         |                                                     | "Sign in with a passkey"                                                                                                                                                                           |
-| Setup         | `/auth/setup/request` + `/auth/setup/status` poll   | Reverse-pairing code (`XXXX-XXXX`), then "Create my passkey"                                                                                                                                       |
+| View          | Data                                                | Content                                                                                                                                                                                                                                                                                                |
+| ------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Status (Live) | `/api/latest` every 30 s                            | Battery % (big) + charge limit, range km, charge state + power kW (AC/DC) + time to full, locked, sentry, inside/outside °C, gear + speed km/h, firmware, odometer km, alerts, "Updated 2 min ago"; a Navigation card (destination, ETA, distance, battery on arrival) only while a destination is set |
+| Map           | `/api/latest` (Location)                            | MapLibre GL, OpenFreeMap `dark` vector style, CSS-styled marker on the car (red dot + halo, no image marker), "Recenter" button, last update time                                                                                                                                                      |
+| Trips         | `/api/trips?limit=200`                              | List: date, start→end time, duration, distance km, SOC used (`start_soc - end_soc` %), max speed, destination name (when the trip had one); open trip badged "In progress"; optional mini map per trip on tap with start, end and destination markers                                                  |
+| Charges       | `/api/charges?limit=200`                            | List: date, duration, kWh added, max kW, AC/DC badge, SOC from→to                                                                                                                                                                                                                                      |
+| Stats         | `/api/events?signal=Soc&limit=1000`, trips, charges | SOC over time (line), km per day / per week (bars), kWh per week (bars)                                                                                                                                                                                                                                |
+| Login         |                                                     | "Sign in with a passkey"                                                                                                                                                                                                                                                                               |
+| Setup         | `/auth/setup/request` + `/auth/setup/status` poll   | Reverse-pairing code (`XXXX-XXXX`), then "Create my passkey"                                                                                                                                                                                                                                           |
 
 Every view handles loading (skeleton), error (message + "Retry"), and empty states (e.g. "No trips yet").
 
@@ -275,6 +275,7 @@ Every view handles loading (skeleton), error (message + "Retry"), and empty stat
 - Charging: `DetailedChargeState` ends with `Charging` (or `ChargeState` says so); power = max(`ACChargingPower`, `DCChargingPower`); kind = DC if `FastChargerPresent == "True"` or DC power > 0.
 - Strip enum prefixes: `ShiftStateP` → `P`, `SentryModeStateArmed` → `Armed`, `DetailedChargeStateCharging` → `Charging`, then map to French labels in the UI.
 - `Location.value_text` is JSON `{latitude, longitude}`; `alert:*` value_text is a JSON list; `connectivity` is JSON. Parse defensively.
+- Navigation: `DestinationName` (text) and `DestinationLocation` (same JSON as `Location`) form `destination`, present as soon as either is valid; `MinutesToArrival`, `MilesToArrival` (miles → km), `ExpectedEnergyPercentAtTripArrival` and `RouteTrafficMinutesDelay` are independent. While no destination is set Tesla reports these fields invalid and the ingestor clears them (empty text, null number), which `parseLatest()` treats as absent, so the Live view hides the Navigation card. Trips carry `dest_name` / `dest_lat` / `dest_lon`: the last valid destination the ingestor saw while the trip was open.
 
 ### 8.3 Design
 
@@ -298,6 +299,9 @@ Dark palette (CSS custom properties in `styles/app.css`), system font, cards on 
 | --------------------------- | --------------------- | ------------------------------------------ |
 | `Odometer`                  | miles                 | km, × 1.609344, 0 decimals                 |
 | `EstBatteryRange`           | miles                 | km, × 1.609344, 0 decimals                 |
+| `MilesToArrival`            | miles                 | km, × 1.609344, 0 decimals                 |
+| `MinutesToArrival`          | minutes               | "1 h 12 min"                               |
+| `RouteTrafficMinutesDelay`  | minutes               | "+8 min in traffic" (hidden when 0)        |
 | `VehicleSpeed`              | mph (assumed)         | km/h, × 1.609344, 0 decimals, label "km/h" |
 | `TimeToFullCharge`          | hours, may be empty   | "1 h 15 min"                               |
 | `InsideTemp`, `OutsideTemp` | °C                    | "17,5 °C"                                  |
@@ -316,9 +320,10 @@ Formatting (`src/web/lib/format.ts`): `LOCALE` (default `en-US`) and `TIME_ZONE`
 - **WebAuthn ceremonies**: routes are tested with a fake `WebAuthnService` returning canned verification results. Cryptographic verification is simplewebauthn's job; we test our gate and state transitions around it.
 - **Upstream client**: integration test against `createMockUpstream()` listening on port 0.
 - **Built service worker**: `npm test` runs `vite build` and then `scripts/check-sw.ts`, which executes `dist/web/sw.js` in a sandbox with a fake `ServiceWorkerGlobalScope` and asserts that `/api/*`, `/auth/*` and `/healthz` fetches are never answered through `respondWith`, that precached assets and navigations still are, and that the injected precache list contains no API path.
+- **Telemetry ingestor** (`telemetry/ingestor/test_ingestor.py`, standard-library `unittest`, a temporary SQLite file, no MQTT connection): schema migration of a pre-existing database, invalid values stored as "no value" and never copied to a trip, last valid destination kept, `/trips` and `/latest` JSON.
 - **Manual (iPhone)**: install to home screen, setup via link, Face ID login, cookie persists across app restarts, logout, offline shell. Listed in TASKS.md.
 
-Commands: `npm test` (Vitest + the built service-worker check), `npm run typecheck`, `npm run lint` (Biome + typecheck).
+Commands: `npm test` (Vitest + the built service-worker check), `npm run typecheck`, `npm run lint` (Biome + typecheck), `python3 -m unittest discover -s telemetry/ingestor` (ingestor).
 
 ## 12. Development
 

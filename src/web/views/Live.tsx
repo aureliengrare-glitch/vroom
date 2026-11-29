@@ -1,5 +1,5 @@
 import { useMemo } from 'preact/hooks';
-import { type Gear, parseLatest, type SentryState } from '../../shared/signals.ts';
+import { type Destination, type Gear, parseLatest, type SentryState } from '../../shared/signals.ts';
 import { apiGet } from '../api.ts';
 import {
   Badge,
@@ -50,6 +50,13 @@ function chargeStateLabel(detailed: string | null, raw: string | null, isChargin
   return detailed ?? raw ?? MISSING;
 }
 
+/** Destination name, or its coordinates when only DestinationLocation is known. */
+function destinationLabel(destination: Destination): string {
+  const { name, location } = destination;
+  if (name) return name;
+  return location ? `${location.lat.toFixed(4)}, ${location.lon.toFixed(4)}` : MISSING;
+}
+
 export function LiveView() {
   const { data, error, loading, refresh } = usePolling((signal) => apiGet('latest', {}, signal), POLL_MS);
 
@@ -68,6 +75,17 @@ export function LiveView() {
 
   const batteryTone =
     soc === null ? 'neutral' : status?.isCharging ? 'ok' : soc <= 20 ? 'accent' : soc <= 35 ? 'warn' : 'ok';
+
+  // Secondary navigation facts, e.g. "4 km to go · 76% battery on arrival · +2 min in traffic".
+  const navMeta = [
+    status?.distanceToArrivalKm ? `${formatNumber(status.distanceToArrivalKm.value, 'km', 0)} to go` : null,
+    status?.expectedArrivalPercent
+      ? `${formatNumber(status.expectedArrivalPercent.value, '%', 0)} battery on arrival`
+      : null,
+    status?.trafficDelayMinutes?.value ? `+${formatMinutes(status.trafficDelayMinutes.value)} in traffic` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   return (
     <div class="view">
@@ -146,6 +164,20 @@ export function LiveView() {
               )}
             </div>
           </Card>
+
+          {status.destination && (
+            <Card title="Navigation">
+              <div class="nav-dest">
+                <span class="nav-dest__name">{destinationLabel(status.destination)}</span>
+                {status.minutesToArrival && (
+                  <span class="nav-dest__eta">
+                    ETA <strong>{formatMinutes(status.minutesToArrival.value)}</strong>
+                  </span>
+                )}
+              </div>
+              {navMeta && <div class="nav-meta">{navMeta}</div>}
+            </Card>
+          )}
 
           <div class="pills-row">
             <Badge tone={status.locked?.value === true ? 'ok' : status.locked?.value === false ? 'warn' : 'neutral'}>

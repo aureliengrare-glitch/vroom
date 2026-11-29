@@ -24,8 +24,63 @@ describe('parseLatest', () => {
     expect(status.outsideTempC?.value).toBe(12);
     expect(status.speedKmh?.value).toBe(0);
     expect(status.firmware?.value).toBe('2024.44.25.3 a1b2c3d4e5f6');
+    expect(status.destination).toEqual({ name: 'Work', location: { lat: 39.4821, lon: -0.3461 } });
+    expect(status.minutesToArrival?.value).toBe(9);
+    expect(status.distanceToArrivalKm?.value).toBeCloseTo(4.184, 3);
+    expect(status.expectedArrivalPercent?.value).toBe(76);
+    expect(status.trafficDelayMinutes?.value).toBe(2);
     expect(status.alerts).toEqual([]);
     expect(status.lastUpdate).toBe('2025-01-15T08:03:40Z');
+  });
+
+  it('treats invalid and cleared navigation signals as absent', () => {
+    const at = '2025-01-15T08:05:00Z';
+    const expectNoNavigation = (status: ReturnType<typeof parseLatest>) => {
+      expect(status.destination).toBeNull();
+      expect(status.minutesToArrival).toBeNull();
+      expect(status.distanceToArrivalKm).toBeNull();
+      expect(status.expectedArrivalPercent).toBeNull();
+      expect(status.trafficDelayMinutes).toBeNull();
+    };
+
+    // The ingestor clears vehicle_latest (empty text, null number) once Tesla reports invalid.
+    const cleared: LatestSignal[] = [
+      { signal_name: 'DestinationName', value_text: '', value_num: null, updated_at: at },
+      { signal_name: 'DestinationLocation', value_text: '', value_num: null, updated_at: at },
+      { signal_name: 'MinutesToArrival', value_text: null, value_num: null, updated_at: at },
+      { signal_name: 'MilesToArrival', value_text: null, value_num: null, updated_at: at },
+      { signal_name: 'ExpectedEnergyPercentAtTripArrival', value_text: null, value_num: null, updated_at: at },
+      { signal_name: 'RouteTrafficMinutesDelay', value_text: null, value_num: null, updated_at: at },
+    ];
+    expectNoNavigation(parseLatest('5YJ3E1EA7KF000001', cleared));
+
+    // An ingestor without invalid handling keeps the raw marker as text; a blank name is no name.
+    const rawInvalid: LatestSignal[] = [
+      { signal_name: 'DestinationName', value_text: '{"invalid":true}', value_num: null, updated_at: at },
+      { signal_name: 'DestinationLocation', value_text: '{"invalid":true}', value_num: null, updated_at: at },
+      { signal_name: 'MinutesToArrival', value_text: '{"invalid":true}', value_num: null, updated_at: at },
+      { signal_name: 'MilesToArrival', value_text: '   ', value_num: null, updated_at: at },
+    ];
+    expectNoNavigation(parseLatest('5YJ3E1EA7KF000001', rawInvalid));
+  });
+
+  it('reports the destination when only its name or only its coordinates are known', () => {
+    const at = '2025-01-15T08:05:00Z';
+    const nameOnly = parseLatest('5YJ3E1EA7KF000001', [
+      { signal_name: 'DestinationName', value_text: 'Work', value_num: null, updated_at: at },
+      { signal_name: 'DestinationLocation', value_text: '{not valid json', value_num: null, updated_at: at },
+    ]);
+    expect(nameOnly.destination).toEqual({ name: 'Work', location: null });
+
+    const locationOnly = parseLatest('5YJ3E1EA7KF000001', [
+      {
+        signal_name: 'DestinationLocation',
+        value_text: '{"latitude":39.4821,"longitude":-0.3461}',
+        value_num: null,
+        updated_at: at,
+      },
+    ]);
+    expect(locationOnly.destination).toEqual({ name: null, location: { lat: 39.4821, lon: -0.3461 } });
   });
 
   it('falls back to BatteryLevel when Soc is absent', () => {
@@ -65,6 +120,11 @@ describe('parseLatest', () => {
     expect(status.sentry).toBeNull();
     expect(status.locked).toBeNull();
     expect(status.location).toBeNull();
+    expect(status.destination).toBeNull();
+    expect(status.minutesToArrival).toBeNull();
+    expect(status.distanceToArrivalKm).toBeNull();
+    expect(status.expectedArrivalPercent).toBeNull();
+    expect(status.trafficDelayMinutes).toBeNull();
     expect(status.isCharging).toBe(false);
     expect(status.chargePowerKw).toBeNull();
     expect(status.chargeKind).toBeNull();

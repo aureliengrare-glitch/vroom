@@ -287,6 +287,39 @@ body {
   gap: 8px;
 }
 
+/* Live: active navigation destination */
+.nav-dest {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.nav-dest__name {
+  font-size: 1.05rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.nav-dest__eta {
+  color: var(--muted);
+  font-size: 0.9rem;
+  white-space: nowrap;
+}
+
+.nav-dest__eta strong {
+  color: var(--text);
+  font-size: 1.05rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.nav-meta {
+  margin-top: 6px;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
 /* Badges */
 .badge {
   display: inline-flex;
@@ -900,6 +933,21 @@ body {
 
 .trip-marker--end {
   background: var(--accent);
+}
+
+/* Navigation destination: a blue target (white centre dot), apart from the filled start/end dots */
+.trip-marker--dest {
+  width: 14px;
+  height: 14px;
+  background: var(--info);
+}
+
+.trip-marker--dest::after {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: #fff;
 }
 
 /* Discreet build version on the Stats screen */
