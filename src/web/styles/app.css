@@ -16,10 +16,12 @@
   --warn: #ff9f0a;
   --danger: #ff453a;
   --info: #0a84ff;
+  --suc: #9b87ff;
   --ok-bg: rgba(48, 209, 88, 0.16);
   --warn-bg: rgba(255, 159, 10, 0.17);
   --danger-bg: rgba(255, 69, 58, 0.18);
   --info-bg: rgba(10, 132, 255, 0.18);
+  --suc-bg: rgba(155, 135, 255, 0.18);
   --shadow-sheet: 0 -12px 40px rgba(0, 0, 0, 0.55);
   --space-1: 4px;
   --space-2: 8px;
@@ -54,10 +56,12 @@
     --warn: #c96b00;
     --danger: #d70015;
     --info: #0071e3;
+    --suc: #5b46e8;
     --ok-bg: rgba(31, 143, 67, 0.12);
     --warn-bg: rgba(201, 107, 0, 0.12);
     --danger-bg: rgba(215, 0, 21, 0.12);
     --info-bg: rgba(0, 113, 227, 0.12);
+    --suc-bg: rgba(91, 70, 232, 0.13);
     --shadow-sheet: 0 -8px 32px rgba(15, 23, 42, 0.16);
   }
 }
@@ -115,19 +119,17 @@ body {
   position: relative;
 }
 
-/* Subtle view entrance animation */
+/* Subtle view entrance animation (opacity only so no transform stacking context traps fixed children) */
 .view--enter {
-  animation: viewEnter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: viewEnter 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @keyframes viewEnter {
   from {
     opacity: 0;
-    transform: translateY(4px);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
   }
 }
 
@@ -808,6 +810,11 @@ body {
   color: var(--info);
 }
 
+.badge--suc {
+  background: var(--suc-bg);
+  color: var(--suc);
+}
+
 /* Key-value & grouped inset rows */
 .kv-list {
   display: flex;
@@ -884,11 +891,11 @@ body {
   color: var(--muted);
 }
 
-/* Bottom Sheet (iOS detail drawer) */
+/* Bottom Sheet (iOS detail drawer, portalled into document.body above the tab bar) */
 .sheet-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 1200;
+  z-index: 2000;
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -912,13 +919,14 @@ body {
   z-index: 1;
   width: 100%;
   max-width: 640px;
-  max-height: 86dvh;
+  max-height: 90dvh;
   background: var(--surface);
   border-top: 1px solid var(--border-strong);
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   box-shadow: var(--shadow-sheet);
   display: flex;
   flex-direction: column;
+  overflow: hidden;
   animation: sheetUp 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -969,8 +977,11 @@ body {
 }
 
 .sheet__body {
-  padding: 16px 18px calc(env(safe-area-inset-bottom) + 24px);
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 16px 18px calc(env(safe-area-inset-bottom) + 28px);
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .sheet-section-label {
@@ -1184,6 +1195,26 @@ body {
   padding: 4px 2px;
   min-height: 32px;
   cursor: pointer;
+}
+
+.trip-map-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.trip-map-toggle__icon {
+  transition: transform 160ms ease;
+}
+
+.trip-map-toggle__icon--open {
+  transform: rotate(180deg);
 }
 
 .mini-map {
@@ -1467,11 +1498,49 @@ body {
 }
 
 .ios-switch {
-  width: 48px;
-  height: 28px;
-  accent-color: var(--accent);
+  position: relative;
+  width: 51px;
+  height: 31px;
+  margin: 0;
+  accent-color: var(--ok);
   flex-shrink: 0;
   cursor: pointer;
+}
+
+/* Custom iOS-style pill toggle on browsers without native iOS switch rendering */
+@supports not (-webkit-touch-callout: none) {
+  .ios-switch {
+    appearance: none;
+    -webkit-appearance: none;
+    background: var(--surface-2);
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    transition:
+      background-color 180ms ease,
+      border-color 180ms ease;
+  }
+
+  .ios-switch::before {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 25px;
+    height: 25px;
+    border-radius: 50%;
+    background: #ffffff;
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.25);
+    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .ios-switch:checked {
+    background: var(--ok);
+    border-color: var(--ok);
+  }
+
+  .ios-switch:checked::before {
+    transform: translateX(20px);
+  }
 }
 
 /* Buttons & inputs */
@@ -1883,7 +1952,10 @@ body {
   .card--tap,
   .btn,
   .segmented__btn,
-  .ptr__indicator {
+  .ptr__indicator,
+  .trip-map-toggle__icon,
+  .ios-switch,
+  .ios-switch::before {
     transition: none;
   }
 }

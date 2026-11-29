@@ -29,11 +29,11 @@ describe('parseLatest', () => {
     expect(status.outsideTempC?.value).toBe(12);
     expect(status.speedKmh?.value).toBe(0);
     expect(status.firmware?.value).toBe('2026.32.1.1 a1b2c3d4e5f6');
-    expect(status.destination).toEqual({ name: 'Plaza Mayor', location: { lat: 40.4153, lon: -3.7088 } });
-    expect(status.minutesToArrival?.value).toBe(9);
-    expect(status.distanceToArrivalKm?.value).toBeCloseTo(4.184, 3);
-    expect(status.expectedArrivalPercent?.value).toBe(76);
-    expect(status.trafficDelayMinutes?.value).toBe(2);
+    expect(status.destination).toBeNull();
+    expect(status.minutesToArrival).toBeNull();
+    expect(status.distanceToArrivalKm).toBeNull();
+    expect(status.expectedArrivalPercent).toBeNull();
+    expect(status.trafficDelayMinutes).toBeNull();
     expect(status.tires.pressures.rl?.value).toBe(2.35);
     expect(status.tires.softWarnings?.value.rl).toBe(true);
     expect(status.software.updateAvailable?.value).toBe(true);

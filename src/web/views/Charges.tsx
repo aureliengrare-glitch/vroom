@@ -42,11 +42,11 @@ function classTone(cls: ChargerClass | null): BadgeTone {
     case 'home':
       return 'ok';
     case 'supercharger':
-      return 'danger';
+      return 'suc';
     case 'dc':
-      return 'warn';
-    case 'ac_other':
       return 'info';
+    case 'ac_other':
+      return 'neutral';
     default:
       return 'neutral';
   }

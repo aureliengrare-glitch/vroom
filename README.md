@@ -86,17 +86,17 @@ See [docs/DEPLOY.md](docs/DEPLOY.md) and [telemetry/README.md](telemetry/README.
 
 ## Scripts
 
-| Script                       | Role                                                                                      |
-| ---------------------------- | ----------------------------------------------------------------------------------------- |
-| `npm run dev`                | API server (watch, `127.0.0.1:8790`) + Vite (`127.0.0.1:5173`), upstream = `UPSTREAM_URL` |
-| `npm run dev:mock`           | Same, with a mock ingestor on `127.0.0.1:8797` (`MOCK_EMPTY=1` for empty states)          |
-| `npm run build`              | Compile the server (`dist/server`) and the PWA (`dist/web` + `sw.js`)                     |
-| `npm start`                  | Run the compiled server (`dist/server/main.js`)                                           |
-| `npm test`                   | Vitest suite + a check of the built service worker                                        |
-| `npm run typecheck`          | Typecheck Node, web and service worker                                                    |
-| `npm run lint`               | Biome + `typecheck`                                                                       |
-| `npm run approve-setup -- -` | Approve a reverse-pairing code (from stdin) for the first passkey                         |
-| `npm run cli -- <cmd>`       | `list-setup-requests`, `list-passkeys`, `reset-passkeys --confirm`                        |
+| Script                       | Role                                                                                                                                    |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run dev`                | API server (watch, `127.0.0.1:8790`) + Vite (`127.0.0.1:5173`), upstream = `UPSTREAM_URL`                                               |
+| `npm run dev:mock`           | Same, with a mock ingestor on `127.0.0.1:8797` (`MOCK_EMPTY=1` for empty states, `MOCK_SCENARIO=driving` for active drive + navigation) |
+| `npm run build`              | Compile the server (`dist/server`) and the PWA (`dist/web` + `sw.js`)                                                                   |
+| `npm start`                  | Run the compiled server (`dist/server/main.js`)                                                                                         |
+| `npm test`                   | Vitest suite + a check of the built service worker                                                                                      |
+| `npm run typecheck`          | Typecheck Node, web and service worker                                                                                                  |
+| `npm run lint`               | Biome + `typecheck`                                                                                                                     |
+| `npm run approve-setup -- -` | Approve a reverse-pairing code (from stdin) for the first passkey                                                                       |
+| `npm run cli -- <cmd>`       | `list-setup-requests`, `list-passkeys`, `reset-passkeys --confirm`                                                                      |
 
 In production: `echo <CODE> | docker compose exec -T vroom node dist/server/cli.js approve-setup -` (see `docs/DEPLOY.md`).
 
@@ -107,7 +107,7 @@ Copy [`.env.example`](.env.example). Important variables:
 - `ORIGIN` / `RP_ID` / `RP_NAME` — WebAuthn origin and relying party. `RP_NAME` defaults to `Vroom`.
 - `APP_NAME` / `APP_SHORT_NAME` — product name shown in the PWA (defaults to `Vroom`).
 - `OWNER_DISPLAY_NAME` — name stored with the single owner account (default `Owner`).
-- `LOCALE` / `TIME_ZONE` — UI formatting (defaults `en-US` and `UTC`).
+- `LOCALE` / `TIME_ZONE` — UI formatting (defaults `en-US` and `UTC`, which use 12-hour AM/PM times and month-day dates). Set `LOCALE=en-GB` and e.g. `TIME_ZONE=Europe/Madrid` for 24-hour times and day-month dates (`28 Nov 2026`).
 - `UPSTREAM_URL` — read-only telemetry API, must be a loopback or private host.
 - `HOST` — bind address; public and wildcard binds are refused unless `ALLOW_PUBLIC_BIND=1`.
 

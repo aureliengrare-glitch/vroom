@@ -83,9 +83,12 @@ function TripMiniMap({ trip }: { trip: Trip }) {
 
 export function TripsView() {
   const { data, error, loading, refresh } = usePolling((signal) => apiGet('trips', { limit: 200 }, signal), 0);
-  const [expandedId, setExpandedId] = useState<number | null>(null);
+  // undefined = initial load (auto-expand newest trip with coordinates); null = user collapsed all.
+  const [expandedId, setExpandedId] = useState<number | null | undefined>(undefined);
 
   const trips = data?.trips ?? [];
+  const defaultExpandedId = trips.find((t) => t.start_lat !== null && t.start_lon !== null)?.id ?? null;
+  const activeExpandedId = expandedId === undefined ? defaultExpandedId : expandedId;
 
   return (
     <PullToRefresh onRefresh={refresh} refreshing={loading && Boolean(data)}>
@@ -121,7 +124,7 @@ export function TripsView() {
                   ? Math.round((trip.start_soc - trip.end_soc) * 10) / 10
                   : null;
               const hasCoords = trip.start_lat !== null && trip.start_lon !== null;
-              const isOpen = expandedId === trip.id;
+              const isOpen = activeExpandedId === trip.id;
 
               return (
                 <article key={trip.id} class="card list-card">
@@ -174,6 +177,26 @@ export function TripsView() {
                         <span>Outside {formatNumber(trip.avg_outside_temp_c, '°C', 1)}</span>
                       )}
                     </div>
+
+                    {hasCoords && (
+                      <div class="trip-map-toggle">
+                        <span>{isOpen ? 'Hide route map' : 'Show route map'}</span>
+                        <svg
+                          class={isOpen ? 'trip-map-toggle__icon trip-map-toggle__icon--open' : 'trip-map-toggle__icon'}
+                          width="14"
+                          height="14"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="2.2"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          aria-hidden="true"
+                        >
+                          <polyline points="6 9 12 15 18 9" />
+                        </svg>
+                      </div>
+                    )}
                   </button>
                   {isOpen && hasCoords && <TripMiniMap trip={trip} />}
                 </article>

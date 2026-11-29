@@ -43,7 +43,7 @@ export const SIGNAL = {
   minutesToArrival: 'MinutesToArrival', // minutes, absent when no destination
   moduleTempMax: 'ModuleTempMax', // °C thermistor
   moduleTempMin: 'ModuleTempMin', // °C thermistor
-  nominalFullPackEnergyKwh: 'NominalFullPackEnergyKwh', // kWh, firmware 2026.32+
+  nominalFullPackEnergyKwh: 'NominalFullPackEnergyKwh', // kWh; may not be reported by every vehicle/firmware
   odometer: 'Odometer', // MILES
   outsideTemp: 'OutsideTemp', // °C
   packCurrent: 'PackCurrent', // A

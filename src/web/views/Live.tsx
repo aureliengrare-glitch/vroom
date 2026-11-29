@@ -378,7 +378,7 @@ export function LiveView({ appName }: { appName: string }) {
                 {status.isCharging ? (
                   <span class="battery-charging-info num">
                     {status.chargeKind && (
-                      <Badge tone={status.chargeKind === 'DC' ? 'danger' : 'info'}>{status.chargeKind}</Badge>
+                      <Badge tone={status.chargeKind === 'DC' ? 'suc' : 'info'}>{status.chargeKind}</Badge>
                     )}
                     <strong>{formatNumber(status.chargePowerKw?.value, 'kW', 1)}</strong>
                     {status.minutesToFull && <span>· {formatMinutes(status.minutesToFull.value)} left</span>}

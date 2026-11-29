@@ -1,10 +1,14 @@
 /**
  * Mock of the telemetry ingestor API for local dev (npm run dev:mock) and tests.
  * Serves fixtures with timestamps shifted so the newest one is "now", plus generated
- * /events, /battery (~12 months) and 6-month historical trips/charges behind the fixture rows.
- * Fixture coordinates are generic central Madrid points (around Puerta del Sol), not real car data.
+ * /events, /battery (~12 months), relative /alerts, and 6-month historical trips/charges behind
+ * the fixture rows. Fixture coordinates are generic central Madrid points (around Puerta del Sol),
+ * not real car data.
  *
- * Env: MOCK_PORT (default 8797), MOCK_EMPTY=1 (empty trips/charges/events/alerts/battery for empty states).
+ * Env:
+ *   MOCK_PORT (default 8797)
+ *   MOCK_EMPTY=1 (empty trips/charges/events/alerts/battery for empty states)
+ *   MOCK_SCENARIO=parked|driving (default parked, no active route; driving adds speed + active nav)
  */
 import { readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
@@ -16,20 +20,24 @@ import type {
   ChargesResponse,
   EventsResponse,
   LatestResponse,
+  LatestSignal,
   TelemetryEvent,
   Trip,
   TripsResponse,
+  VehicleAlert,
 } from '../shared/upstream-types.ts';
 
 const fixture = <T>(name: string): T =>
   JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8')) as T;
 
-const latest = fixture<LatestResponse>('latest');
+const latestFixture = fixture<LatestResponse>('latest');
 const tripsFixture = fixture<TripsResponse>('trips');
 const chargesFixture = fixture<ChargesResponse>('charges');
 const alertsFixture = fixture<AlertsResponse>('alerts');
-const VIN = latest.vin;
-const newest = Math.max(...latest.latest.map((s) => Date.parse(s.updated_at)));
+const VIN = latestFixture.vin;
+const newest = Math.max(...latestFixture.latest.map((s) => Date.parse(s.updated_at)));
+
+export type MockScenario = 'parked' | 'driving';
 
 /** Shift every ISO timestamp field by `deltaMs` (deep, only known timestamp keys). */
 function shift<T>(value: T, deltaMs: number): T {
@@ -37,6 +45,70 @@ function shift<T>(value: T, deltaMs: number): T {
   return JSON.parse(JSON.stringify(value), (k, v) =>
     keys.has(k) && typeof v === 'string' ? new Date(Date.parse(v) + deltaMs).toISOString() : v,
   ) as T;
+}
+
+/** Tomorrow at 02:00 UTC relative to `now`, so the scheduled software update is always upcoming. */
+function upcomingUpdateIso(now: number): string {
+  const d = new Date(now + 86_400_000);
+  d.setUTCHours(2, 0, 0, 0);
+  return d.toISOString();
+}
+
+function buildLatest(deltaMs: number, now: number, scenario: MockScenario): LatestResponse {
+  const shifted = shift(latestFixture, deltaMs);
+  const recentIso = new Date(now - 30_000).toISOString();
+  const scheduledIso = upcomingUpdateIso(now);
+
+  const overrides = new Map<string, Partial<LatestSignal>>([
+    ['SoftwareUpdateScheduledStartTime', { value_text: scheduledIso }],
+  ]);
+
+  if (scenario === 'driving') {
+    overrides.set('Gear', { value_text: 'ShiftStateD', value_num: null, updated_at: recentIso });
+    overrides.set('VehicleSpeed', { value_text: null, value_num: 48, updated_at: recentIso });
+    overrides.set('DestinationName', { value_text: 'Plaza Mayor', value_num: null, updated_at: recentIso });
+    overrides.set('DestinationLocation', {
+      value_text: '{"latitude":40.4153,"longitude":-3.7088}',
+      value_num: null,
+      updated_at: recentIso,
+    });
+    overrides.set('MinutesToArrival', { value_text: null, value_num: 9, updated_at: recentIso });
+    overrides.set('MilesToArrival', { value_text: null, value_num: 2.6, updated_at: recentIso });
+    overrides.set('ExpectedEnergyPercentAtTripArrival', { value_text: null, value_num: 76, updated_at: recentIso });
+    overrides.set('RouteTrafficMinutesDelay', { value_text: null, value_num: 2, updated_at: recentIso });
+  }
+
+  return {
+    vin: shifted.vin,
+    latest: shifted.latest.map((row) => {
+      const patch = overrides.get(row.signal_name);
+      return patch ? { ...row, ...patch } : row;
+    }),
+  };
+}
+
+/** Generate alert timestamps relative to `now` so ages and history never show stale dates. */
+function buildAlerts(now: number): VehicleAlert[] {
+  const minMs = 60_000;
+  const hourMs = 3_600_000;
+  const dayMs = 86_400_000;
+  const offsets: { startedAgoMs: number; endedAgoMs: number | null }[] = [
+    { startedAgoMs: 50 * minMs, endedAgoMs: null },
+    { startedAgoMs: 4 * dayMs, endedAgoMs: 2 * dayMs },
+    { startedAgoMs: 9 * dayMs, endedAgoMs: 9 * dayMs - 7 * hourMs },
+    { startedAgoMs: 18 * dayMs, endedAgoMs: 16 * dayMs },
+  ];
+  return alertsFixture.alerts.map((alert, idx) => {
+    const spec = offsets[idx] ?? { startedAgoMs: (idx + 20) * dayMs, endedAgoMs: (idx + 19) * dayMs };
+    const startedAt = new Date(now - spec.startedAgoMs).toISOString();
+    const endedAt = spec.endedAgoMs !== null ? new Date(now - spec.endedAgoMs).toISOString() : null;
+    return {
+      ...alert,
+      started_at: startedAt,
+      ended_at: endedAt,
+      status: endedAt ? 'ended' : 'active',
+    };
+  });
 }
 
 /** Newest-first SOC/BatteryLevel series: 7 days, one point per 30 min, daily drive dips and a night charge. */
@@ -62,8 +134,7 @@ function generateBatteryDays(limit: number, now: number): BatteryDay[] {
   const out: BatteryDay[] = [];
   const dayMs = 86_400_000;
   for (let i = 0; i < count; i++) {
-    // i = 0 is today, i = 364 is 1 year ago.
-    const progress = (count - 1 - i) / Math.max(1, count - 1); // 0 oldest -> 1 newest
+    const progress = (count - 1 - i) / Math.max(1, count - 1);
     const ts = now - i * dayMs;
     const wave = Math.sin(i * 0.25) * 1.4 + Math.cos(i * 0.05) * 1.8;
     const soc = Math.round((72 + 12 * Math.sin(i * 0.6)) * 10) / 10;
@@ -101,7 +172,6 @@ function buildTrips(deltaMs: number): Trip[] {
   const extra: Trip[] = [];
   const dayMs = 86_400_000;
   let odo = 11_780;
-  // ~180 days back, one trip every 3 days (60 historical trips spanning 6 months).
   for (let i = 1; i <= 60; i++) {
     const startMs = oldestMs - i * 3 * dayMs;
     const isWeekendTrip = i % 5 === 0;
@@ -152,7 +222,6 @@ function buildCharges(deltaMs: number): Charge[] {
   const oldestMs = base.length > 0 ? Math.min(...base.map((c) => Date.parse(c.started_at))) : Date.now();
   const extra: Charge[] = [];
   const dayMs = 86_400_000;
-  // ~180 days back, one charge every 4.5 days (40 historical sessions spanning 6 months).
   for (let i = 1; i <= 40; i++) {
     const startMs = oldestMs - Math.round(i * 4.5 * dayMs);
     const kind = i % 5 === 0 ? 'supercharger' : i % 7 === 0 ? 'dc' : i % 6 === 0 ? 'ac_away' : 'home';
@@ -187,7 +256,6 @@ function buildCharges(deltaMs: number): Charge[] {
       pack_current_a: isDc ? 132.0 : -16.1,
       charge_amps: isDc ? null : 16,
       phases: isDc ? 0 : 3,
-      // Home AC sits at the fixture's Madrid home point (40.415, -3.71); away AC sits at Plaza de Colón.
       lat: kind === 'home' ? 40.415 : kind === 'ac_away' ? 40.4253 : 40.4531,
       lon: kind === 'home' ? -3.71 : kind === 'ac_away' ? -3.6908 : -3.69,
       status: 'closed',
@@ -196,7 +264,8 @@ function buildCharges(deltaMs: number): Charge[] {
   return [...base, ...extra];
 }
 
-export function createMockUpstream(options: { empty?: boolean } = {}): Server {
+export function createMockUpstream(options: { empty?: boolean; scenario?: MockScenario } = {}): Server {
+  const scenario: MockScenario = options.scenario ?? 'parked';
   return createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://mock');
     const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 100, 1), 1000);
@@ -220,7 +289,7 @@ export function createMockUpstream(options: { empty?: boolean } = {}): Server {
           expected_vin: VIN,
         });
       case '/latest':
-        return send(200, shift(latest, delta));
+        return send(200, buildLatest(delta, now, scenario));
       case '/trips':
         return send(200, { vin: VIN, trips: options.empty ? [] : buildTrips(delta).slice(0, limit) });
       case '/charges':
@@ -228,7 +297,7 @@ export function createMockUpstream(options: { empty?: boolean } = {}): Server {
       case '/alerts': {
         const body: AlertsResponse = {
           vin: VIN,
-          alerts: options.empty ? [] : shift(alertsFixture.alerts, delta).slice(0, limit),
+          alerts: options.empty ? [] : buildAlerts(now).slice(0, limit),
         };
         return send(200, body);
       }
@@ -255,7 +324,10 @@ export function createMockUpstream(options: { empty?: boolean } = {}): Server {
 if (import.meta.main) {
   const port = Number(process.env.MOCK_PORT ?? 8797);
   const empty = process.env.MOCK_EMPTY === '1';
-  createMockUpstream({ empty }).listen(port, '127.0.0.1', () => {
-    process.stdout.write(`mock upstream on http://127.0.0.1:${port}${empty ? ' (empty)' : ''}\n`);
+  const scenario: MockScenario = process.env.MOCK_SCENARIO === 'driving' ? 'driving' : 'parked';
+  createMockUpstream({ empty, scenario }).listen(port, '127.0.0.1', () => {
+    process.stdout.write(
+      `mock upstream on http://127.0.0.1:${port}${empty ? ' (empty)' : ''} [scenario=${scenario}]\n`,
+    );
   });
 }

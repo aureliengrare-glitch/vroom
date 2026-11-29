@@ -37,7 +37,7 @@ export function StatTile({ label, value, sub }: { label: string; value: string; 
   );
 }
 
-export type BadgeTone = 'neutral' | 'ok' | 'warn' | 'danger' | 'accent' | 'info';
+export type BadgeTone = 'neutral' | 'ok' | 'warn' | 'danger' | 'accent' | 'info' | 'suc';
 
 export function Badge({ tone = 'neutral', children }: { tone?: BadgeTone; children: ComponentChildren }) {
   return <span class={`badge badge--${tone}`}>{children}</span>;

@@ -172,9 +172,9 @@ export function BarChart({
 
 const SHARE_COLORS: Record<ChargerClass, string> = {
   home: 'var(--ok)',
-  supercharger: 'var(--danger)',
-  dc: 'var(--warn)',
-  ac_other: 'var(--info)',
+  supercharger: 'var(--suc)',
+  dc: 'var(--info)',
+  ac_other: 'var(--muted)',
 };
 
 export function ChargingShareBar({ shares }: { shares: Record<ChargerClass, MonthlySourceShare> }) {

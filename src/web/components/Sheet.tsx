@@ -1,9 +1,13 @@
 import type { ComponentChildren } from 'preact';
+import { createPortal } from 'preact/compat';
 import { useEffect } from 'preact/hooks';
 import { HapticButton } from './Haptic.tsx';
 
 /**
- * iOS-style bottom sheet for card detail views. Dismissible via backdrop button, Escape, or Done button.
+ * iOS-style bottom sheet for card detail views.
+ * Portalled into `document.body` so it always renders above the fixed bottom tab bar and never
+ * gets clipped by a view's stacking context or scroll container. Dismissible via backdrop button,
+ * Escape, or Done button.
  */
 export function Sheet({
   open,
@@ -34,7 +38,7 @@ export function Sheet({
 
   if (!open) return null;
 
-  return (
+  const content = (
     <div class="sheet-backdrop">
       <button type="button" class="sheet-backdrop__scrim" aria-label="Close detail sheet" onClick={onClose} />
       <div class="sheet" role="dialog" aria-modal="true" aria-label={title}>
@@ -52,4 +56,9 @@ export function Sheet({
       </div>
     </div>
   );
+
+  if (typeof document !== 'undefined' && document.body) {
+    return createPortal(content, document.body);
+  }
+  return content;
 }

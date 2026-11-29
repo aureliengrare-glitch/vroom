@@ -115,8 +115,9 @@ def main() -> int:
         "FastChargerType": interval(60),
         "ChargingCableType": interval(60),
         "EstimatedHoursToChargeTermination": interval(120),
-        # --- Battery health. NominalFullPackEnergyKwh needs firmware 2026.32+; EnergyRemaining is
-        # kWh, RatedRange miles, ModuleTemp* thermistor °C. ---
+        # --- Battery health. NominalFullPackEnergyKwh may not be reported by every vehicle/firmware
+        # (the UI shows an empty state when absent). EnergyRemaining is kWh, RatedRange miles,
+        # ModuleTemp* thermistor °C. ---
         "NominalFullPackEnergyKwh": interval(3600),
         "EnergyRemaining": interval(120),
         "RatedRange": interval(120),

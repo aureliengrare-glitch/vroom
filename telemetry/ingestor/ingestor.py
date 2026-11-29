@@ -482,8 +482,8 @@ def start_trip(vin: str, ts: datetime) -> None:
 
 def trip_energy_used(start_soc, end_soc, start_energy, end_energy, nominal_pack) -> float | None:
     """Energy a trip used, in kWh. Preferred: EnergyRemaining delta. Fallback: SOC delta times the
-    nominal full pack energy (NominalFullPackEnergyKwh, firmware 2026.32+). None when neither is
-    known, so the API reports "no value" instead of a guess."""
+    nominal full pack energy (NominalFullPackEnergyKwh; may not be reported by every vehicle/firmware).
+    None when neither is known, so the API reports "no value" instead of a guess."""
     if start_energy is not None and end_energy is not None and end_energy <= start_energy:
         return round(start_energy - end_energy, 4)
     if start_soc is not None and end_soc is not None and nominal_pack and end_soc <= start_soc:
