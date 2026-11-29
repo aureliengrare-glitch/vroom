@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-11-30
+
+### Fixed
+
+- **Phantom Navigation card** — the Car screen no longer keeps the **Navigation** card visible after parking or when Tesla Fleet Telemetry leaves leftover destination coordinates or arrival-energy values behind. The card now appears only for a current route while driving (`D`, `R`, or `N`) with fresh telemetry and a positive ETA or remaining distance, and shows a generic **Destination** label instead of raw coordinates whenever the destination name is missing.
+
 ## [0.4.1] - 2026-11-29
 
 ### Fixed
@@ -86,7 +92,9 @@ First public release of Vroom, a self-hosted PWA dashboard for Tesla vehicles on
 - Installable PWA with a same-origin service worker.
 - Self-hosted Node.js API (Hono) that proxies a fixed set of read-only queries to a local Fleet Telemetry stack (official `tesla/fleet-telemetry`, Mosquitto, a Python ingestor, and Caddy), included under `telemetry/`.
 
-[Unreleased]: https://github.com/aureliengrare-glitch/vroom/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/aureliengrare-glitch/vroom/compare/v0.4.2...HEAD
+[0.4.2]: https://github.com/aureliengrare-glitch/vroom/releases/tag/v0.4.2
+[0.4.1]: https://github.com/aureliengrare-glitch/vroom/releases/tag/v0.4.1
 [0.4.0]: https://github.com/aureliengrare-glitch/vroom/releases/tag/v0.4.0
 [0.3.1]: https://github.com/aureliengrare-glitch/vroom/releases/tag/v0.3.1
 [0.3.0]: https://github.com/aureliengrare-glitch/vroom/releases/tag/v0.3.0

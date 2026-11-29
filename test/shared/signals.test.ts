@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import fixture from '../../src/mock/fixtures/latest.json' with { type: 'json' };
-import { parseLatest } from '../../src/shared/signals.ts';
+import { destinationLabel, isActiveNavigation, parseLatest } from '../../src/shared/signals.ts';
 import type { LatestSignal } from '../../src/shared/upstream-types.ts';
 
 const VIN = '5YJ0000000M0CK000';
@@ -383,5 +383,115 @@ describe('parseLatest', () => {
     expect(status.climate.hvacPower).toBeNull();
     expect(status.tires.softWarnings).toBeNull();
     expect(status.tires.pressures.fl).toBeNull();
+  });
+});
+
+describe('isActiveNavigation', () => {
+  const DEST_LOC = '{"latitude":40.4153,"longitude":-3.7088}';
+  const CAR_LOC = '{"latitude":40.415,"longitude":-3.71}';
+
+  it('hides the phantom parked case with leftover DestinationLocation and arrival energy', () => {
+    const status = parseLatest(VIN, [
+      { signal_name: 'Gear', value_text: 'ShiftStateP', value_num: null, updated_at: AT },
+      { signal_name: 'VehicleSpeed', value_text: null, value_num: 0, updated_at: AT },
+      { signal_name: 'Location', value_text: CAR_LOC, value_num: null, updated_at: AT },
+      { signal_name: 'DestinationLocation', value_text: CAR_LOC, value_num: null, updated_at: AT },
+      { signal_name: 'DestinationName', value_text: '', value_num: null, updated_at: AT },
+      { signal_name: 'MinutesToArrival', value_text: '', value_num: null, updated_at: AT },
+      { signal_name: 'MilesToArrival', value_text: '', value_num: null, updated_at: AT },
+      { signal_name: 'ExpectedEnergyPercentAtTripArrival', value_text: null, value_num: 39, updated_at: AT },
+      { signal_name: 'RouteTrafficMinutesDelay', value_text: null, value_num: 0, updated_at: AT },
+    ]);
+
+    // Raw parsed fields remain inspectable, but the route is not active.
+    expect(status.destination).toEqual({ name: null, location: { lat: 40.415, lon: -3.71 } });
+    expect(status.expectedArrivalPercent?.value).toBe(39);
+    expect(isActiveNavigation(status)).toBe(false);
+  });
+
+  it('returns true while driving in D, R, or N with a destination and positive ETA or distance', () => {
+    const withMinutes = parseLatest(VIN, [
+      { signal_name: 'Gear', value_text: 'ShiftStateD', value_num: null, updated_at: AT },
+      { signal_name: 'DestinationName', value_text: 'Plaza Mayor', value_num: null, updated_at: AT },
+      { signal_name: 'MinutesToArrival', value_text: null, value_num: 9, updated_at: AT },
+    ]);
+    expect(isActiveNavigation(withMinutes)).toBe(true);
+
+    const withDistanceOnly = parseLatest(VIN, [
+      { signal_name: 'Gear', value_text: 'ShiftStateD', value_num: null, updated_at: AT },
+      { signal_name: 'DestinationLocation', value_text: DEST_LOC, value_num: null, updated_at: AT },
+      { signal_name: 'MilesToArrival', value_text: null, value_num: 2.6, updated_at: AT },
+    ]);
+    expect(isActiveNavigation(withDistanceOnly)).toBe(true);
+
+    for (const gear of ['ShiftStateR', 'ShiftStateN']) {
+      const status = parseLatest(VIN, [
+        { signal_name: 'Gear', value_text: gear, value_num: null, updated_at: AT },
+        { signal_name: 'DestinationName', value_text: 'Work', value_num: null, updated_at: AT },
+        { signal_name: 'MinutesToArrival', value_text: null, value_num: 12, updated_at: AT },
+      ]);
+      expect(isActiveNavigation(status)).toBe(true);
+    }
+  });
+
+  it('returns false while driving when ETA and distance are missing or non-positive', () => {
+    const noEtaOrDistance = parseLatest(VIN, [
+      { signal_name: 'Gear', value_text: 'ShiftStateD', value_num: null, updated_at: AT },
+      { signal_name: 'DestinationName', value_text: 'Work', value_num: null, updated_at: AT },
+      { signal_name: 'ExpectedEnergyPercentAtTripArrival', value_text: null, value_num: 55, updated_at: AT },
+      { signal_name: 'RouteTrafficMinutesDelay', value_text: null, value_num: 4, updated_at: AT },
+    ]);
+    expect(isActiveNavigation(noEtaOrDistance)).toBe(false);
+
+    const zeroEtaAndDistance = parseLatest(VIN, [
+      { signal_name: 'Gear', value_text: 'ShiftStateD', value_num: null, updated_at: AT },
+      { signal_name: 'DestinationLocation', value_text: DEST_LOC, value_num: null, updated_at: AT },
+      { signal_name: 'MinutesToArrival', value_text: null, value_num: 0, updated_at: AT },
+      { signal_name: 'MilesToArrival', value_text: null, value_num: 0, updated_at: AT },
+    ]);
+    expect(isActiveNavigation(zeroEtaAndDistance)).toBe(false);
+  });
+
+  it('returns false when parked or gear is missing even if ETA and distance are present', () => {
+    const parkedAutoNav = parseLatest(VIN, [
+      { signal_name: 'Gear', value_text: 'ShiftStateP', value_num: null, updated_at: AT },
+      { signal_name: 'DestinationName', value_text: 'Work', value_num: null, updated_at: AT },
+      { signal_name: 'DestinationLocation', value_text: DEST_LOC, value_num: null, updated_at: AT },
+      { signal_name: 'MinutesToArrival', value_text: null, value_num: 18, updated_at: AT },
+      { signal_name: 'MilesToArrival', value_text: null, value_num: 7.5, updated_at: AT },
+    ]);
+    expect(isActiveNavigation(parkedAutoNav)).toBe(false);
+
+    const missingGear = parseLatest(VIN, [
+      { signal_name: 'DestinationName', value_text: 'Work', value_num: null, updated_at: AT },
+      { signal_name: 'MinutesToArrival', value_text: null, value_num: 18, updated_at: AT },
+      { signal_name: 'MilesToArrival', value_text: null, value_num: 7.5, updated_at: AT },
+    ]);
+    expect(isActiveNavigation(missingGear)).toBe(false);
+  });
+
+  it('returns false when destination is absent even while driving with ETA', () => {
+    const noDestination = parseLatest(VIN, [
+      { signal_name: 'Gear', value_text: 'ShiftStateD', value_num: null, updated_at: AT },
+      { signal_name: 'MinutesToArrival', value_text: null, value_num: 10, updated_at: AT },
+      { signal_name: 'MilesToArrival', value_text: null, value_num: 4, updated_at: AT },
+    ]);
+    expect(isActiveNavigation(noDestination)).toBe(false);
+  });
+});
+
+describe('destinationLabel', () => {
+  it('uses DestinationName when present and non-empty', () => {
+    expect(destinationLabel({ name: 'Plaza Mayor', location: { lat: 40.4153, lon: -3.7088 } })).toBe('Plaza Mayor');
+    expect(destinationLabel({ name: 'Work', location: null })).toBe('Work');
+  });
+
+  it('falls back to a generic label and never exposes raw coordinates', () => {
+    const fromCoordsOnly = destinationLabel({ name: null, location: { lat: 40.4153, lon: -3.7088 } });
+    expect(fromCoordsOnly).toBe('Destination');
+    expect(fromCoordsOnly).not.toMatch(/40\.4153|-3\.7088|\d+\.\d+/);
+
+    expect(destinationLabel({ name: '   ', location: { lat: 40.4153, lon: -3.7088 } })).toBe('Destination');
+    expect(destinationLabel(null)).toBe('Destination');
   });
 });

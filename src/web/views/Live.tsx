@@ -4,9 +4,10 @@ import {
   type CabinOverheatProtection,
   type ClimateKeeperMode,
   type DefrostMode,
-  type Destination,
+  destinationLabel,
   type Gear,
   type HvacPower,
+  isActiveNavigation,
   type LiveStatus,
   parseLatest,
   type SentryState,
@@ -139,12 +140,6 @@ function vehicleStatusPill(status: LiveStatus): { label: string; tone: BadgeTone
   return { label: 'Parked', tone: 'neutral' };
 }
 
-function destinationLabel(destination: Destination): string {
-  const { name, location } = destination;
-  if (name) return name;
-  return location ? `${location.lat.toFixed(4)}, ${location.lon.toFixed(4)}` : MISSING;
-}
-
 function audienceBadge(audiences: string[] | null): { label: string; tone: BadgeTone } | null {
   const rank = audienceRank(audiences);
   if (rank === 0) return { label: 'Customer', tone: 'warn' };
@@ -258,9 +253,13 @@ export function LiveView({ appName }: { appName: string }) {
     soc === null ? 'neutral' : status?.isCharging ? 'ok' : soc <= 20 ? 'danger' : soc <= 35 ? 'warn' : 'ok';
 
   const navMeta = [
-    status?.distanceToArrivalKm ? `${formatNumber(status.distanceToArrivalKm.value, 'km', 0)} to go` : null,
+    status?.distanceToArrivalKm && status.distanceToArrivalKm.value > 0
+      ? `${formatNumber(status.distanceToArrivalKm.value, 'km', 0)} to go`
+      : null,
     status?.expectedArrivalPercent ? `${formatNumber(status.expectedArrivalPercent.value, '%', 0)} on arrival` : null,
-    status?.trafficDelayMinutes?.value ? `+${formatMinutes(status.trafficDelayMinutes.value)} traffic` : null,
+    status?.trafficDelayMinutes && status.trafficDelayMinutes.value > 0
+      ? `+${formatMinutes(status.trafficDelayMinutes.value)} traffic`
+      : null,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -404,12 +403,12 @@ export function LiveView({ appName }: { appName: string }) {
               {liveChargeSpecs && <div class="battery-charge-specs num">{liveChargeSpecs}</div>}
             </Card>
 
-            {/* Active Navigation (only when destination set) */}
-            {status.destination && (
+            {/* Active Navigation (only while driving with a current, fresh route) */}
+            {isActiveNavigation(status) && !isStale && (
               <Card title="Navigation" right={<Badge tone="info">Active route</Badge>}>
                 <div class="nav-dest">
                   <span class="nav-dest__name">{destinationLabel(status.destination)}</span>
-                  {status.minutesToArrival && (
+                  {status.minutesToArrival && status.minutesToArrival.value > 0 && (
                     <span class="nav-dest__eta">
                       ETA <strong class="num">{formatMinutes(status.minutesToArrival.value)}</strong>
                     </span>
