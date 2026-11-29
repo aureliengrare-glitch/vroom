@@ -8,26 +8,28 @@ Vroom is a private, single-user dashboard for **Tesla vehicles only** (Model 3, 
 
 ## Features
 
-- **Car home screen & insights** — battery hero with live charging telemetry, active navigation route, and tappable cards with detail sheets for **Security** (lock, doors, trunks, windows, Sentry Mode), **Climate** (temperatures, HVAC, Keep/Dog/Camp mode, defrost, cabin overheat protection), **Tires** (top-down car diagram with 4 corner pressures and low-pressure warnings), **Battery & health**, and **Software & alerts** (firmware updates plus active and recent vehicle alerts).
-- **Dark vector map** — the vehicle’s position on a MapLibre GL map with OpenFreeMap tiles; no API key or account needed.
+- **Car home screen & detail sheets** — vehicle nickname, live status pill, battery hero with live AC/DC charging telemetry, active navigation route, and tappable cards that open iOS-style bottom detail sheets for **Security** (lock, doors, trunks, windows, Sentry Mode), **Climate** (temperatures, HVAC, Keep/Dog/Camp mode, defrost, cabin overheat protection), **Tires** (top-down car diagram with 4 corner pressures and low-pressure warnings), **Battery & health**, and **Software & alerts** (firmware updates plus active and recent vehicle alerts).
+- **Dark vector map** — the vehicle’s live position, heading, and speed on a MapLibre GL map with OpenFreeMap tiles; no API key or account needed.
 - **Enriched trip history** — distance, duration, battery used, energy used (`kWh`), efficiency (`Wh/km`), average & max speed, average outside temperature, navigation destination, and an expandable mini-map.
 - **Charging & cost tracking** — classifies sessions as **Home**, **Supercharger**, **DC fast**, or **AC**, shows electrical telemetry (average/peak power, voltage, amps, phases), calculates session costs from your electricity rates, and supports per-session manual cost overrides.
 - **Monthly stats & battery health** — 6-month summaries (distance, efficiency, charging spend, Home vs Supercharger vs DC/AC share), daily battery health trend (`range at 100%` and pack energy), plus SoC, daily/weekly distance, and weekly energy charts.
-- **iOS-first PWA feel** — dark-first visual system with automatic light mode, translucent tab bar, pull-to-refresh, subtle view transitions, and sparing native haptic feedback (with a Settings toggle).
-- **Passkey sign-in & Settings** — WebAuthn / Face ID, no password, long-lived session, and a dedicated Settings screen for electricity rates, Home location/radius, tire pressure threshold, haptics, and backup passkeys.
+- **iOS-first PWA feel** — 5-tab translucent bottom bar (**Car**, **Map**, **Trips**, **Charging**, **Stats**), dark-first visual system with automatic light mode, pull-to-refresh, subtle view transitions, and sparing native haptic feedback (native iOS switch ticks on iOS 18+ / `navigator.vibrate` on Android, with a Settings toggle).
+- **Passkey sign-in & Settings** — WebAuthn / Face ID, no password, long-lived session, and a dedicated **Settings** screen (reached from the Car header gear button) for currency, electricity rates, Home location/radius, tire pressure threshold, haptics, and backup passkeys.
 - **Self-hosted and single-user** — one small Node.js server you run yourself, plus the companion Fleet Telemetry stack in [`telemetry/`](telemetry/).
 
 ## Screenshots
 
 <p align="center">
-  <img src="docs/screenshots/status.png" alt="Status: battery, range, climate, lock and Sentry mode" width="160">
-  <img src="docs/screenshots/map.png" alt="Map: vehicle position on a dark map" width="160">
-  <img src="docs/screenshots/trips.png" alt="Trips: recent trips with distance, duration and battery used" width="160">
+  <img src="docs/screenshots/car.png" alt="Car: live status pill, battery hero, security, climate, tires, battery, and software cards" width="160">
+  <img src="docs/screenshots/car-tires.png" alt="Car Tires sheet: top-down tire pressure diagram and per-corner bar readings" width="160">
+  <img src="docs/screenshots/map.png" alt="Map: live vehicle position on a dark vector map" width="160">
+  <img src="docs/screenshots/trips.png" alt="Trips: recent trips with distance, energy, Wh/km efficiency, speed, and destination" width="160">
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/charges.png" alt="Charges: charging sessions with energy added and peak power" width="160">
-  <img src="docs/screenshots/stats.png" alt="Stats: battery over time, distance per day and per week" width="160">
+  <img src="docs/screenshots/charging.png" alt="Charging: charger-type filter, electrical telemetry, and session cost tracking" width="160">
+  <img src="docs/screenshots/stats.png" alt="Stats: monthly summary, charging share, battery health trend, and activity charts" width="160">
+  <img src="docs/screenshots/settings.png" alt="Settings: charging prices, home location, tire threshold, haptics toggle, and passkeys" width="160">
   <img src="docs/screenshots/login.png" alt="Sign in: passkey sign-in screen" width="160">
 </p>
 

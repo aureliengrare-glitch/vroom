@@ -4,9 +4,11 @@
  * Reality on iOS:
  * - `navigator.vibrate` is not implemented in iOS Safari.
  * - The only native web haptic on iOS is the system tick of `<input type="checkbox" switch>`
- *   (Safari 17.4+). Since iOS 26.5, WebKit only plays that tick for a direct, trusted user tap
- *   landing on the switch or its `<label>` (programmatic `.click()` and async/timer callbacks
- *   are silent).
+ *   (switch rendering shipped in Safari 17.4; native switch haptics require iOS 18+ / Safari 18+
+ *   with System Haptics enabled in iOS Settings > Sounds & Haptics).
+ * - Since iOS 26.5, WebKit only plays that tick for a direct, trusted user tap landing on the
+ *   switch or its associated `<label>` whose default activation toggles the switch (programmatic
+ *   `.click()` and async/timer callbacks are silent).
  * - On Android / browsers with `navigator.vibrate`, a short vibration pulse is used.
  * - Respects the user's "Haptics" setting (default on). `prefers-reduced-motion` does not
  *   disable haptics because it is a separate sensory modality with its own Settings toggle.
@@ -21,6 +23,36 @@ export function isHapticsEnabled(): boolean {
 export function setHapticsEnabled(enabled: boolean): void {
   hapticsEnabled = enabled;
 }
+
+export interface SwitchElementLike {
+  setAttribute(name: string, value: string): void;
+}
+
+/**
+ * Ref callback that guarantees the HTML `switch` content attribute is present on an
+ * `<input type="checkbox">` across every browser.
+ *
+ * Preact assigns props via `dom[name] = value` whenever `name in dom` is true. On real iOS/macOS
+ * Safari, `HTMLInputElement.prototype.switch` is a reflected boolean IDL property, so passing
+ * `switch=""` evaluates `input.switch = ""` -> `false`, stripping the attribute and turning the
+ * element into a plain checkbox (no native switch appearance, no haptic tick).
+ */
+export function attachSwitchAttribute(el: SwitchElementLike | null): void {
+  if (!el) return;
+  el.setAttribute('switch', '');
+}
+
+/**
+ * Props to spread on every native `<input type="checkbox" switch>` element:
+ * - `switch: true` sets Safari's reflected boolean IDL property to `true` synchronously during
+ *   Preact's prop diff (before DOM insertion).
+ * - `ref: attachSwitchAttribute` guarantees the canonical empty `switch=""` content attribute in
+ *   every browser regardless of whether `HTMLInputElement.prototype.switch` is exposed.
+ */
+export const NATIVE_SWITCH_PROPS: Record<string, unknown> = {
+  switch: true,
+  ref: attachSwitchAttribute,
+};
 
 export interface NavigatorLike {
   userAgent?: string;
@@ -39,14 +71,15 @@ export function supportsVibrate(nav: NavigatorLike | undefined = defaultNavigato
 }
 
 /**
- * True on iOS / iPadOS (including iPadOS desktop-class UA where platform is MacIntel with touch).
- * Used to decide whether to mount the `<input type="checkbox" switch>` label overlay.
+ * True on iOS / iPadOS (including standalone PWA UAs and iPadOS desktop-class UAs where
+ * platform/UA reports Mac with multi-touch). Used to decide whether to mount the
+ * `<input type="checkbox" switch>` label overlay.
  */
 export function isIosDevice(nav: NavigatorLike | undefined = defaultNavigator()): boolean {
   if (!nav) return false;
   const ua = nav.userAgent ?? '';
   if (/iPhone|iPad|iPod/i.test(ua)) return true;
-  if (nav.platform === 'MacIntel' && (nav.maxTouchPoints ?? 0) > 1) return true;
+  if ((nav.platform === 'MacIntel' || /Macintosh/i.test(ua)) && (nav.maxTouchPoints ?? 0) > 1) return true;
   return false;
 }
 
@@ -77,34 +110,37 @@ export interface ClickEventLike {
   preventDefault(): void;
 }
 
+export interface ChangeEventLike {
+  stopPropagation(): void;
+}
+
 /**
  * Coordinates the transparent `<label>` + hidden `<input type="checkbox" switch>` overlay
- * on iOS so a single trusted tap plays the native switch tick AND invokes the button handler
- * exactly once (never double-firing from the synthetic label -> input click).
+ * on iOS so a single trusted tap lets WebKit toggle the switch and play its native haptic tick
+ * BEFORE invoking the button action once.
+ *
+ * Running `onActivate` from the input's `change` event (rather than synchronously inside the
+ * label's `click` handler) ensures that navigation, View Transitions, sheet dismissal, or a
+ * `disabled={true}` re-render can never unmount/replace the switch before WebKit's default
+ * label->switch activation finishes, while still running synchronously inside the trusted tap
+ * gesture so WebAuthn and `form.requestSubmit()` preserve user activation.
  */
 export function createSwitchOverlayHandlers(onActivate: () => void, isDisabled: () => boolean) {
-  let pendingSyntheticInputClick = false;
-
   return {
     onLabelClick(e: ClickEventLike) {
+      e.stopPropagation();
       if (isDisabled()) {
         e.preventDefault();
-        e.stopPropagation();
-        return;
       }
-      // Let the browser's default label -> switch toggle proceed (that produces the iOS haptic tick),
-      // mark the immediate synthetic input click to be swallowed, and run the button action once.
-      pendingSyntheticInputClick = true;
-      e.stopPropagation();
-      onActivate();
     },
     onInputClick(e: ClickEventLike) {
       e.stopPropagation();
-      if (pendingSyntheticInputClick) {
-        pendingSyntheticInputClick = false;
-        return;
+      if (isDisabled()) {
+        e.preventDefault();
       }
-      // Direct click on the input itself (should not happen since it is visually hidden, but safe).
+    },
+    onInputChange(e: ChangeEventLike) {
+      e.stopPropagation();
       if (!isDisabled()) {
         onActivate();
       }

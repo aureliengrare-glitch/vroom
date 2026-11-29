@@ -11,7 +11,7 @@ import { ApiError, apiGet } from '../api.ts';
 import { formatAuthError, logout, registerPasskey } from '../auth.ts';
 import { HapticButton } from '../components/Haptic.tsx';
 import { Card } from '../components/Ui.tsx';
-import { triggerHaptic } from '../lib/haptics.ts';
+import { NATIVE_SWITCH_PROPS, setHapticsEnabled, triggerHaptic } from '../lib/haptics.ts';
 import { useSettings } from '../lib/settings-context.tsx';
 import { navigate, ROUTES } from '../router.ts';
 
@@ -97,11 +97,13 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
 
   const handleHapticsToggle = async (next: boolean) => {
     setHaptics(next);
+    setHapticsEnabled(next);
     if (next) triggerHaptic(10);
     try {
       await saveSettings({ haptics: next });
     } catch {
       setHaptics(!next);
+      setHapticsEnabled(!next);
       setFeedback({ tone: 'err', text: 'Could not update haptics setting.' });
     }
   };
@@ -380,7 +382,7 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
               type="checkbox"
               class="ios-switch"
               checked={haptics}
-              {...({ switch: '' } as Record<string, string>)}
+              {...NATIVE_SWITCH_PROPS}
               onChange={(e) => void handleHapticsToggle((e.target as HTMLInputElement).checked)}
             />
           </label>

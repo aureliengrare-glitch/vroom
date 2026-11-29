@@ -3,9 +3,11 @@ import { useId, useRef } from 'preact/hooks';
 import {
   createSwitchOverlayHandlers,
   isHapticsEnabled,
+  NATIVE_SWITCH_PROPS,
   shouldUseIosSwitchHaptic,
   triggerHaptic,
 } from '../lib/haptics.ts';
+import { useSettings } from '../lib/settings-context.tsx';
 
 export interface HapticButtonProps extends Omit<ComponentProps<'button'>, 'onClick' | 'type' | 'disabled'> {
   type?: 'button' | 'submit' | 'reset';
@@ -22,9 +24,10 @@ export interface HapticButtonProps extends Omit<ComponentProps<'button'>, 'onCli
 
 /**
  * Button with sparing, platform-native haptic feedback:
- * - On iOS Safari (17.4+ / 26.5+): mounts a visually hidden, unnamed `<input type="checkbox" switch>`
- *   paired with a transparent full-cover `<label>` over the button so a trusted user tap triggers
- *   WebKit's native switch haptic while invoking `onClick` exactly once.
+ * - On iOS Safari (18+ / 26.5+): mounts a visually hidden, uncontrolled, unnamed
+ *   `<input type="checkbox" switch>` paired with a transparent full-cover `<label>` over the
+ *   button so a direct trusted tap triggers WebKit's native switch haptic before invoking
+ *   `onClick` exactly once (from the input's `change` event).
  * - On Android / browsers with `navigator.vibrate`: triggers a short vibration pulse on click.
  * - Everywhere else (or when haptics are disabled in Settings): plain button no-op.
  *
@@ -44,8 +47,10 @@ export function HapticButton({
 }: HapticButtonProps) {
   const switchId = useId();
   const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const { settings } = useSettings();
+  const hapticsOn = settings.haptics && isHapticsEnabled();
   const useIosSwitch =
-    !disabled && (forceIosSwitch !== undefined ? forceIosSwitch && isHapticsEnabled() : shouldUseIosSwitchHaptic());
+    !disabled && hapticsOn && (forceIosSwitch !== undefined ? forceIosSwitch : shouldUseIosSwitchHaptic());
 
   const runAction = () => {
     if (disabled) return;
@@ -102,8 +107,9 @@ export function HapticButton({
         class="haptic-switch-input"
         aria-hidden="true"
         tabIndex={-1}
-        {...({ switch: '' } as Record<string, string>)}
+        {...NATIVE_SWITCH_PROPS}
         onClick={(e) => overlay.onInputClick(e)}
+        onChange={(e) => overlay.onInputChange(e)}
       />
       {/* biome-ignore lint/a11y/noLabelWithoutControl: associated with the hidden switch input via htmlFor */}
       <label

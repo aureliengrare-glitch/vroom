@@ -97,14 +97,16 @@ Dark mode is the default (`:root`, true-black-inspired canvas `#000000` with `#1
 ### Platform Mechanics
 
 - **iOS Safari does not implement `navigator.vibrate`**.
-- The only native haptic mechanism available to an iOS PWA is the system tick emitted by a native `<input type="checkbox" switch>` (introduced in Safari 17.4).
-- **iOS 26.5+ restriction**: WebKit only triggers the switch haptic on a **direct, trusted user tap** that lands on the switch or its `<label>`. Programmatic `.click()`, timers, and callbacks after `await` do not produce a tick. Only one tick per tap is possible (no custom patterns).
+- The only native haptic mechanism available to an iOS PWA is the system tick emitted by a native `<input type="checkbox" switch>`.
+- **iOS version & system requirement**: The HTML `switch` control itself shipped in Safari 17.4 (without haptics); **native switch haptic ticks require iOS 18+ (Safari 18+)** and **System Haptics** enabled in **iOS Settings → Sounds & Haptics**.
+- **iOS 26.5+ restriction**: WebKit only triggers the switch haptic on a **direct, trusted user tap** landing on the switch or its associated `<label>` whose default activation toggles the switch. Programmatic `.click()`, timers, and callbacks after `await` do not produce a tick. Only one tick per tap is possible (no custom patterns).
 - **Android / Chromium**: Uses `navigator.vibrate(10)` (or short pattern) when supported; no-op elsewhere.
 
 ### Implementation (`src/web/lib/haptics.ts` + `src/web/components/Haptic.tsx`)
 
-- `<HapticButton>` wraps a `<button type="button">` with a visually hidden, unnamed `<input type="checkbox" switch aria-hidden="true" tabIndex={-1}>` and a transparent full-cover `<label>` overlay when haptics are enabled on iOS/WebKit.
-- Clicking the transparent `<label>` triggers the native switch tick synchronously in the trusted gesture, and the helper suppresses the secondary synthetic click dispatched by the label→input association so the button's `onClick` handler runs **exactly once**.
+- **Preact `switch` attribute handling (`NATIVE_SWITCH_PROPS`)**: Preact assigns props via `dom[name] = value` whenever `name in dom` is true. On real Safari, `HTMLInputElement.prototype.switch` is a reflected boolean IDL property, so passing `switch=""` sets `input.switch = ""` (`false`) and strips the attribute. Every native switch (`HapticButton` and the Settings Haptics toggle) spreads `NATIVE_SWITCH_PROPS` (`switch: true` + a `ref` calling `el.setAttribute('switch', '')`) so the attribute is always set on both Safari and non-Safari browsers.
+- `<HapticButton>` wraps a `<button>` with an uncontrolled, unnamed, visually hidden `<input type="checkbox" switch aria-hidden="true" tabIndex={-1}>` (`opacity: 0`, `1px × 1px`, never `display: none` / `visibility: hidden` / `pointer-events: none`) and a transparent full-cover `<label>` overlay (`z-index: 2`) when haptics are enabled on iOS/WebKit.
+- Tapping the transparent `<label>` lets WebKit's default label→switch activation toggle the `<input>` and emit the native haptic tick first; the button's action runs once from the `<input>`'s synchronous `change` event so navigation, View Transitions, sheet dismissal, or a `disabled` transition cannot unmount the switch before the toggle completes while still preserving user activation for WebAuthn and `form.requestSubmit()`.
 - Tab bar items are `<button type="button">` elements (not `<a>` links) wrapped in `<HapticButton>`, so tab switches produce a native tick on iOS while keeping keyboard accessibility (`aria-current="page"`).
 - **Settings toggle**: Controlled by the persisted `haptics` setting (default `true`). `prefers-reduced-motion` does **not** disable haptics (separate sensory modality), since the user has an explicit Haptics toggle in Settings.
 

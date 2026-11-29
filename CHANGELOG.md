@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-11-29
+
+### Fixed
+
+- **iOS haptic feedback** — fixed a Preact/Safari interaction where passing `switch=""` to `<input type="checkbox">` evaluated Safari's reflected boolean `input.switch = ""` (`false`), stripping the `switch` attribute so buttons, tabs, segmented controls, and insight cards produced no haptic feedback on iPhone (both in Safari and in the installed Home Screen PWA) and the Settings **Haptics** toggle rendered as a plain checkbox. Native switch controls now set the attribute deterministically, run button actions from the switch's `change` event after WebKit completes the toggle, and preserve header icon button sizing on iOS.
+
+### Changed
+
+- Refreshed the README feature summary and screenshot gallery to reflect the v0.3 UI (Car, Tires detail sheet, Map, Trips, Charging, Stats, Settings, and Sign in).
+
 ## [0.3.0] - 2026-11-29
 
 ### Added
@@ -54,7 +64,8 @@ First public release of Vroom, a self-hosted PWA dashboard for Tesla vehicles on
 - Installable PWA with a same-origin service worker.
 - Self-hosted Node.js API (Hono) that proxies a fixed set of read-only queries to a local Fleet Telemetry stack (official `tesla/fleet-telemetry`, Mosquitto, a Python ingestor, and Caddy), included under `telemetry/`.
 
-[Unreleased]: https://github.com/aureliengrare-glitch/vroom/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/aureliengrare-glitch/vroom/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/aureliengrare-glitch/vroom/releases/tag/v0.3.1
 [0.3.0]: https://github.com/aureliengrare-glitch/vroom/releases/tag/v0.3.0
 [0.2.0]: https://github.com/aureliengrare-glitch/vroom/releases/tag/v0.2.0
 [0.1.0]: https://github.com/aureliengrare-glitch/vroom/releases/tag/v0.1.0

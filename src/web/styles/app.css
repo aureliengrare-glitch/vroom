@@ -166,18 +166,21 @@ body {
   justify-content: stretch;
 }
 
-.haptic-wrap > button {
+:where(.haptic-wrap > button) {
   width: 100%;
 }
 
 .haptic-switch-input {
   position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
   width: 1px;
   height: 1px;
   margin: 0;
   padding: 0;
+  border: 0;
   opacity: 0;
-  pointer-events: none;
 }
 
 .haptic-switch-label {
@@ -317,7 +320,8 @@ body {
     background-color 140ms ease;
 }
 
-.card--tap:active {
+.card--tap:active,
+.haptic-wrap:active > .card--tap {
   transform: scale(0.99);
 }
 
@@ -1595,6 +1599,10 @@ body {
 .btn:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+.haptic-wrap:active > .btn {
+  transform: scale(0.985);
 }
 
 .icon-btn {
