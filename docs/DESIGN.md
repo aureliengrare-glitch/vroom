@@ -1,0 +1,135 @@
+# Vroom v0.3.0 — UI & UX Design
+
+Short, opinionated design spec for Vroom's iOS-first PWA experience (Tesla vehicles only). Designed primarily for an installed iPhone Home Screen PWA (portrait, one-handed thumb reach, `en-GB` / EU metric defaults), with clean scaling to desktop viewports.
+
+---
+
+## 1. Information Architecture
+
+### Bottom Tab Bar (5 tabs)
+
+| Tab          | Route       | Legacy / Alias      | Role                                                                      |
+| ------------ | ----------- | ------------------- | ------------------------------------------------------------------------- |
+| **Car**      | `/`         | —                   | Home screen: live vehicle summary and grouped insight cards               |
+| **Map**      | `/map`      | —                   | Full-bleed vector map with live car marker, heading/speed, recenter       |
+| **Trips**    | `/trips`    | —                   | Trip history with speed, energy, Wh/km, outside temp, expandable mini-map |
+| **Charging** | `/charging` | `/charges` (alias)  | Charging history, charger-type badges, power/electrical details & costs   |
+| **Stats**    | `/stats`    | —                   | Monthly KPIs, charging cost & source split, SOC, distance, battery health |
+
+- **Settings (`/settings`)** is reached from a gear button in the **Car** header (iOS pattern), not a 6th tab — keeping the tab bar at the iOS sweet spot of 5 items with generous hit targets. Account controls (backup passkey, sign out) and app version live in Settings (with the app version footer retained on Stats as well).
+- **Backward compatibility**: `/charges` remains registered in both the server SPA fallback and client router, automatically aliasing/redirecting to `/charging` without losing bookmarks or Home Screen deep links. `/login` and `/setup` remain unchanged.
+
+### Car Screen (Home)
+
+1. **Header**: Vehicle nickname (`VehicleName`, falling back to `Vroom`), live **status pill** (`Parked` / `Driving` / `Charging`), last-updated relative timestamp (+ `Stale` badge if >15 min old), **Refresh** icon button, and **Settings** gear button.
+2. **Battery Hero Card**: Large tabular SoC %, estimated & rated range (km), charge limit progress bar, and live charging telemetry strip when charging (AC/DC badge, power kW, time left, voltage/amps/phases or pack voltage/current).
+3. **Navigation Card** *(shown only when a route is active)*: Destination name/coords, ETA, remaining km, expected SoC on arrival, traffic delay.
+4. **Grouped Insight Cards** *(each tappable to open an iOS-style bottom detail sheet)*:
+   - **Security**: At-a-glance verdict — green `"Car is secure"` *only* when lock state, all 6 doors/trunks, and all 4 windows are known and closed; amber/red issue summary when unlocked or anything is open; neutral `"Status incomplete"` when any required signal is missing (never claims secure without data). **Sentry Mode** is shown separately as its own pill/row. Detail sheet shows every door, trunk/frunk, all 4 windows, charge port door, and Sentry state.
+   - **Climate**: Inside & outside °C, HVAC state (`Off` / `On` / `Preconditioning` / `Overheat protect`), active badges (`A/C`, `Dog Mode`, `Camp Mode`, `Keep Climate`, `Defrost`). Detail sheet lists all climate settings including Cabin Overheat Protection.
+   - **Tires**: Compact top-down car silhouette SVG with all 4 corner pressures (bar) positioned at FL/FR/RL/RR. Pressures below the user-configured threshold (default `2.6 bar`) or flagged by `TpmsSoftWarnings` / `TpmsHardWarnings` highlight in amber (soft/low) or red (hard). Detail sheet explains active warnings and links directly to Settings to adjust the threshold.
+   - **Battery**: Pack energy remaining / nominal full pack (kWh), rated vs estimated range, module min/max temperature (°C), battery heater status. Detail sheet embeds the **Battery Health** daily trend chart (`range_at_100_km` & nominal full pack kWh over time).
+   - **Software & Alerts**: Current firmware version, pending/downloading/installing update banner (version, progress %, scheduled start, duration), plus active vehicle alerts (Customer audience first, then Service) and recent history in the detail sheet.
+
+---
+
+## 2. Visual System
+
+### Typography
+
+- **Body & UI**: `-apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, sans-serif` (zero external fonts, strict CSP).
+- **Monospace**: `ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace` (firmware strings, pairing codes, raw alert keys).
+- **Scale**:
+  - Large Title: `1.875rem` (30px), `700`, `-0.028em` (Car name / screen titles)
+  - Hero Metric: `3.25rem` (52px), `700`, `-0.035em` (Battery %)
+  - Title 2: `1.25rem` (20px), `700`, `-0.02em` (Sheet & section headers)
+  - Headline: `1rem` (16px), `600`, `-0.01em` (Card primary titles)
+  - Body: `0.9375rem` (15px), `400`
+  - Subhead / Footnote: `0.8125rem` (13px), `500`
+  - Caption / Tab label: `0.6875rem` (11px), `500`
+- **Tabular numerals**: `font-variant-numeric: tabular-nums` applied to all numeric values (SoC, km, kW, bar, °C, currency, Wh/km, durations) so live updates never shift layout.
+
+### Spacing, Radii & Hit Targets
+
+- **Spacing scale (4/8-pt)**: `--space-1: 4px`, `--space-2: 8px`, `--space-3: 12px`, `--space-4: 16px`, `--space-5: 20px`, `--space-6: 24px`.
+- **Corner radii**: `--radius-sm: 10px` (inputs, chips), `--radius: 16px` (grouped-inset cards), `--radius-lg: 22px` (bottom sheets), `999px` (pills, segmented controls).
+- **Hit targets**: Minimum `44px × 44px` on all interactive buttons, tabs, toggles, and card tap rows (iOS HIG).
+
+### Semantic Color Tokens (Dark-First + Automatic Light Mode)
+
+Dark mode is the default (`:root`, true-black-inspired canvas `#000000` with `#13151a` elevated grouped-inset cards and subtle `rgba(255, 255, 255, 0.08)` hairlines). Light mode activates automatically via `@media (prefers-color-scheme: light)` (`#f2f2f7` grouped canvas, `#ffffff` cards, `rgba(0, 0, 0, 0.08)` hairlines).
+
+| Token        | Dark       | Light      | Meaning                                           |
+| ------------ | ---------- | ---------- | ------------------------------------------------- |
+| `--bg`       | `#000000`  | `#f2f2f7`  | App canvas                                        |
+| `--surface`  | `#14161b`  | `#ffffff`  | Primary grouped-inset card                        |
+| `--surface-2`| `#1e222a`  | `#eceef2`  | Elevated control / recessed fill                  |
+| `--border`   | `rgba(255,255,255,0.09)` | `rgba(15,23,42,0.09)` | Hairline card & row separator |
+| `--text`     | `#f5f6f8`  | `#111318`  | Primary label                                     |
+| `--muted`    | `#8e95a3`  | `#636a78`  | Secondary label                                   |
+| `--accent`   | `#2ec4b6`  | `#0d9488`  | Brand accent, active tab, primary actions         |
+| `--ok`       | `#30d158`  | `#1f8f43`  | Secure, healthy, active charging, positive status |
+| `--warn`     | `#ff9f0a`  | `#c96b00`  | Soft warning, low tire pressure, stale data       |
+| `--danger`   | `#ff453a`  | `#d70015`  | Hard alert, unlocked/open issue, destructive CTA  |
+| `--info`     | `#0a84ff`  | `#0071e3`  | Informational badge, AC charging, navigation      |
+
+### iOS Safe Areas & Chrome
+
+- Viewport uses `viewport-fit=cover` and `100dvh` shell height (preserving the Map layout contract tested in `test/web/map-layout.test.ts`).
+- Bottom tab bar is translucent (`backdrop-filter: blur(20px) saturate(180%)`) with `env(safe-area-inset-bottom)` padding and hairline top divider.
+- Scrollable views pad top/sides/bottom with `env(safe-area-inset-*)`.
+
+---
+
+## 3. Motion
+
+- **View transitions**: Tab and Settings navigation calls `document.startViewTransition()` when supported (subtle `180ms` cross-fade), falling back to a `180ms` CSS opacity/4px vertical entrance animation (`cubic-bezier(0.22, 1, 0.36, 1)`).
+- **Detail sheets**: Slide up from the bottom over a translucent scrim (`220ms`), dismissible by backdrop tap, close button, or `Escape`.
+- **Pull-to-refresh**: Available on scrollable views (Car, Trips, Charging, Stats) when scrolled to top (`scrollTop <= 0`). Uses damped pull distance up to 64px, showing a subtle pull indicator before triggering refresh.
+- **Loading**: Shimmer skeleton blocks matching card proportions instead of centered spinners (except initial unmounted auth boot).
+- **Numbers**: Tabular numerals with no animated number-rolling (avoids jitter on 30 s telemetry polls).
+- **Reduced motion**: `@media (prefers-reduced-motion: reduce)` disables view transitions, shimmer animations, sheet slide transitions, pull-to-refresh spring animations, and spinner rotations.
+
+---
+
+## 4. Haptics Strategy (iOS PWA Reality)
+
+### Platform Mechanics
+
+- **iOS Safari does not implement `navigator.vibrate`**.
+- The only native haptic mechanism available to an iOS PWA is the system tick emitted by a native `<input type="checkbox" switch>` (introduced in Safari 17.4).
+- **iOS 26.5+ restriction**: WebKit only triggers the switch haptic on a **direct, trusted user tap** that lands on the switch or its `<label>`. Programmatic `.click()`, timers, and callbacks after `await` do not produce a tick. Only one tick per tap is possible (no custom patterns).
+- **Android / Chromium**: Uses `navigator.vibrate(10)` (or short pattern) when supported; no-op elsewhere.
+
+### Implementation (`src/web/lib/haptics.ts` + `src/web/components/Haptic.tsx`)
+
+- `<HapticButton>` wraps a `<button type="button">` with a visually hidden, unnamed `<input type="checkbox" switch aria-hidden="true" tabIndex={-1}>` and a transparent full-cover `<label>` overlay when haptics are enabled on iOS/WebKit.
+- Clicking the transparent `<label>` triggers the native switch tick synchronously in the trusted gesture, and the helper suppresses the secondary synthetic click dispatched by the label→input association so the button's `onClick` handler runs **exactly once**.
+- Tab bar items are `<button type="button">` elements (not `<a>` links) wrapped in `<HapticButton>`, so tab switches produce a native tick on iOS while keeping keyboard accessibility (`aria-current="page"`).
+- **Settings toggle**: Controlled by the persisted `haptics` setting (default `true`). `prefers-reduced-motion` does **not** disable haptics (separate sensory modality), since the user has an explicit Haptics toggle in Settings.
+
+### Usage Guidelines & Documented Limitations
+
+- **Used sparingly**: tab bar switches, Settings segmented controls & switches, primary buttons (Save Settings, Refresh, Apply cost override), and opening/closing Car detail sheets.
+- **Not used**: passive scrolling, minor inline text links, or every list row expand.
+- **Limitation on iOS 26.5+**: Pull-to-refresh completion and asynchronous error responses happen after a gesture/network `await`, so they **cannot** play a haptic tick on iOS; they trigger `navigator.vibrate` on Android only and are silent on iOS.
+
+---
+
+## 5. Empty States
+
+Every card and screen has a clear, actionable empty state when telemetry or history is absent:
+
+| Surface                | Empty-state message                                                                 |
+| ---------------------- | ----------------------------------------------------------------------------------- |
+| **Security card**      | `"Status incomplete"` — lists missing signals (e.g. `"Waiting for doors, windows"`) |
+| **Tires card**         | `"No tire data yet — the car sends it after its next drive."`                       |
+| **Climate card**       | `"No climate data yet — readings appear once the car wakes."`                       |
+| **Battery card**       | `"No battery telemetry yet — waiting for the next vehicle report."`                 |
+| **Battery health chart**| `"Not enough history yet — daily snapshots appear after a few days above 50% SoC."` |
+| **Software & alerts**  | `"Up to date"` (no update) / `"No vehicle alerts recorded."`                        |
+| **Charging view**      | `"No charge sessions yet — AC and DC sessions will appear here."`                   |
+| **Charging costs**     | `"Set price"` prompt linking to Settings when a charger class has no configured rate |
+| **Trips view**         | `"No trips yet — trips appear here after your next drive."`                         |
+| **Monthly stats**      | `"No monthly activity yet — drive or charge to build monthly summaries."`           |
+| **Settings (Home)**    | `"Home location not set — AC sessions are grouped as other AC until you set it."`   |
