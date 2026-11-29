@@ -1,5 +1,6 @@
 import type { JSX } from 'preact';
 import { navigate, ROUTES, type RoutePath } from '../router.ts';
+import { HapticButton } from './Haptic.tsx';
 
 interface TabDef {
   path: RoutePath;
@@ -9,12 +10,12 @@ interface TabDef {
 
 const TABS: TabDef[] = [
   {
-    path: ROUTES.live,
-    label: 'Status',
+    path: ROUTES.car,
+    label: 'Car',
     icon: () => (
       <svg
-        width="20"
-        height="20"
+        width="22"
+        height="22"
         viewBox="0 0 24 24"
         fill="none"
         stroke="currentColor"
@@ -23,10 +24,10 @@ const TABS: TabDef[] = [
         stroke-linejoin="round"
         aria-hidden="true"
       >
-        <rect x="2" y="7" width="18" height="10" rx="2" />
-        <line x1="22" y1="10" x2="22" y2="14" />
-        <line x1="6" y1="11" x2="6" y2="13" />
-        <line x1="10" y1="11" x2="10" y2="13" />
+        <path d="M5 13l1.8-4.5A2 2 0 0 1 8.65 7.2h6.7a2 2 0 0 1 1.85 1.3L19 13" />
+        <path d="M3 13h18v4a1 1 0 0 1-1 1h-1a1 1 0 0 1-1-1v-1H6v1a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-4z" />
+        <circle cx="7.2" cy="14.6" r="0.9" fill="currentColor" stroke="none" />
+        <circle cx="16.8" cy="14.6" r="0.9" fill="currentColor" stroke="none" />
       </svg>
     ),
   },
@@ -35,8 +36,8 @@ const TABS: TabDef[] = [
     label: 'Map',
     icon: () => (
       <svg
-        width="20"
-        height="20"
+        width="22"
+        height="22"
         viewBox="0 0 24 24"
         fill="none"
         stroke="currentColor"
@@ -55,8 +56,8 @@ const TABS: TabDef[] = [
     label: 'Trips',
     icon: () => (
       <svg
-        width="20"
-        height="20"
+        width="22"
+        height="22"
         viewBox="0 0 24 24"
         fill="none"
         stroke="currentColor"
@@ -65,19 +66,19 @@ const TABS: TabDef[] = [
         stroke-linejoin="round"
         aria-hidden="true"
       >
-        <circle cx="6" cy="18" r="2.5" />
-        <circle cx="18" cy="6" r="2.5" />
+        <circle cx="6" cy="18" r="2.4" />
+        <circle cx="18" cy="6" r="2.4" />
         <path d="M8.5 18H13a3 3 0 0 0 0-6h-2a3 3 0 0 1 0-6h4.5" />
       </svg>
     ),
   },
   {
-    path: ROUTES.charges,
-    label: 'Charges',
+    path: ROUTES.charging,
+    label: 'Charging',
     icon: () => (
       <svg
-        width="20"
-        height="20"
+        width="22"
+        height="22"
         viewBox="0 0 24 24"
         fill="none"
         stroke="currentColor"
@@ -95,8 +96,8 @@ const TABS: TabDef[] = [
     label: 'Stats',
     icon: () => (
       <svg
-        width="20"
-        height="20"
+        width="22"
+        height="22"
         viewBox="0 0 24 24"
         fill="none"
         stroke="currentColor"
@@ -113,25 +114,25 @@ const TABS: TabDef[] = [
   },
 ];
 
-/** Bottom tab bar, padded with env(safe-area-inset-bottom). */
+/** Translucent iOS-style bottom tab bar, using buttons so iOS switch haptics fire on tap. */
 export function TabBar({ route }: { route: RoutePath }) {
   return (
     <nav class="tabbar" aria-label="Main navigation">
-      {TABS.map((t) => (
-        <a
-          key={t.path}
-          href={t.path}
-          class={route === t.path ? 'tab tab--active' : 'tab'}
-          aria-current={route === t.path ? 'page' : undefined}
-          onClick={(e) => {
-            e.preventDefault();
-            navigate(t.path);
-          }}
-        >
-          <span class="tab__icon">{t.icon()}</span>
-          <span class="tab__label">{t.label}</span>
-        </a>
-      ))}
+      {TABS.map((t) => {
+        const active = route === t.path || (t.path === ROUTES.charging && route === ROUTES.charges);
+        return (
+          <HapticButton
+            key={t.path}
+            wrapClassName="tab-wrap"
+            class={active ? 'tab tab--active' : 'tab'}
+            aria-current={active ? 'page' : undefined}
+            onClick={() => navigate(t.path)}
+          >
+            <span class="tab__icon">{t.icon()}</span>
+            <span class="tab__label">{t.label}</span>
+          </HapticButton>
+        );
+      })}
     </nav>
   );
 }

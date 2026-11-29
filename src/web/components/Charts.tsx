@@ -1,26 +1,38 @@
-import type { BucketPoint, TimeSeriesPoint } from '../lib/aggregate.ts';
+import { useId } from 'preact/hooks';
+import { CHARGER_CLASS_LABEL, CHARGER_CLASSES, type ChargerClass } from '../../shared/charging.ts';
+import type { BucketPoint, MonthlySourceShare, TimeSeriesPoint } from '../lib/aggregate.ts';
 import { formatDate, formatNumber } from '../lib/format.ts';
 
 export function LineChart({
   points,
   unit = '%',
-  minY = 0,
-  maxY = 100,
+  minY,
+  maxY,
+  color = 'var(--ok)',
   emptyLabel = 'No data available',
 }: {
   points: readonly TimeSeriesPoint[];
   unit?: string;
   minY?: number;
   maxY?: number;
+  color?: string;
   emptyLabel?: string;
 }) {
+  const gradId = useId();
   if (points.length < 2) {
     return <p class="chart-empty">{emptyLabel}</p>;
   }
 
+  const values = points.map((p) => p.value);
+  const rawMin = Math.min(...values);
+  const rawMax = Math.max(...values);
+  const padY = Math.max(1, (rawMax - rawMin) * 0.15);
+  const lo = minY ?? Math.floor(rawMin - padY);
+  const hi = maxY ?? Math.ceil(rawMax + padY);
+
   const width = 320;
-  const height = 150;
-  const padL = 32;
+  const height = 152;
+  const padL = 36;
   const padR = 8;
   const padT = 12;
   const padB = 24;
@@ -30,12 +42,12 @@ export function LineChart({
   const firstTs = points[0]?.ts ?? 0;
   const lastTs = points[points.length - 1]?.ts ?? firstTs + 1;
   const spanTs = Math.max(1, lastTs - firstTs);
-  const spanY = Math.max(1, maxY - minY);
+  const spanY = Math.max(1, hi - lo);
 
   const coords = points.map((p) => {
     const x = padL + ((p.ts - firstTs) / spanTs) * plotW;
-    const clamped = Math.min(maxY, Math.max(minY, p.value));
-    const y = padT + plotH - ((clamped - minY) / spanY) * plotH;
+    const clamped = Math.min(hi, Math.max(lo, p.value));
+    const y = padT + plotH - ((clamped - lo) / spanY) * plotH;
     return { x, y };
   });
 
@@ -47,31 +59,31 @@ export function LineChart({
       ? `${linePath} L${lastCoord.x.toFixed(1)},${(padT + plotH).toFixed(1)} L${firstCoord.x.toFixed(1)},${(padT + plotH).toFixed(1)} Z`
       : '';
 
-  const gridValues = [minY, Math.round((minY + maxY) / 2), maxY];
+  const gridValues = [lo, Math.round((lo + hi) / 2), hi];
   const startLabel = formatDate(new Date(firstTs).toISOString());
   const endLabel = formatDate(new Date(lastTs).toISOString());
 
   return (
-    <svg class="chart-svg" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Graphique ${unit}`}>
+    <svg class="chart-svg" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Line chart (${unit})`}>
       <defs>
-        <linearGradient id="socAreaGrad" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#3ccf7a" stop-opacity="0.32" />
-          <stop offset="100%" stop-color="#3ccf7a" stop-opacity="0.02" />
+        <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color={color} stop-opacity="0.28" />
+          <stop offset="100%" stop-color={color} stop-opacity="0.02" />
         </linearGradient>
       </defs>
       {gridValues.map((val) => {
-        const y = padT + plotH - ((val - minY) / spanY) * plotH;
+        const y = padT + plotH - ((val - lo) / spanY) * plotH;
         return (
           <g key={val}>
             <line x1={padL} y1={y} x2={width - padR} y2={y} class="chart-grid" />
-            <text x={padL - 5} y={y + 3} text-anchor="end" class="chart-axis">
+            <text x={padL - 6} y={y + 3} text-anchor="end" class="chart-axis">
               {val}
             </text>
           </g>
         );
       })}
-      <path d={areaPath} fill="url(#socAreaGrad)" />
-      <path d={linePath} fill="none" stroke="#3ccf7a" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+      <path d={areaPath} fill={`url(#${gradId})`} />
+      <path d={linePath} fill="none" stroke={color} stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
       <text x={padL} y={height - 5} text-anchor="start" class="chart-axis">
         {startLabel}
       </text>
@@ -85,7 +97,7 @@ export function LineChart({
 export function BarChart({
   buckets,
   unit,
-  color = '#2ec4b6',
+  color = 'var(--accent)',
   emptyLabel = 'No data in this period',
 }: {
   buckets: readonly BucketPoint[];
@@ -116,9 +128,9 @@ export function BarChart({
   return (
     <div>
       <div class="chart-summary">
-        Total : <strong>{formatNumber(total, unit, 1)}</strong>
+        Total: <strong class="num">{formatNumber(total, unit, 1)}</strong>
       </div>
-      <svg class="chart-svg" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Histogramme ${unit}`}>
+      <svg class="chart-svg" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Bar chart (${unit})`}>
         <line x1={padL} y1={padT} x2={width - padR} y2={padT} class="chart-grid" />
         <line x1={padL} y1={padT + plotH} x2={width - padR} y2={padT + plotH} class="chart-grid" />
         <text x={padL - 5} y={padT + 4} text-anchor="end" class="chart-axis">
@@ -143,7 +155,7 @@ export function BarChart({
                 fill={color}
                 opacity={b.value > 0 ? 0.9 : 0.2}
               >
-                <title>{`${b.label} : ${formatNumber(b.value, unit, 1)}`}</title>
+                <title>{`${b.label}: ${formatNumber(b.value, unit, 1)}`}</title>
               </rect>
               {showLabel && (
                 <text x={x + barW / 2} y={height - 6} text-anchor="middle" class="chart-axis">
@@ -154,6 +166,47 @@ export function BarChart({
           );
         })}
       </svg>
+    </div>
+  );
+}
+
+const SHARE_COLORS: Record<ChargerClass, string> = {
+  home: 'var(--ok)',
+  supercharger: 'var(--danger)',
+  dc: 'var(--warn)',
+  ac_other: 'var(--info)',
+};
+
+export function ChargingShareBar({ shares }: { shares: Record<ChargerClass, MonthlySourceShare> }) {
+  const active = CHARGER_CLASSES.map((cls) => shares[cls]).filter((s) => s.kwh > 0);
+  if (active.length === 0) {
+    return <p class="chart-empty">No charging sessions this month</p>;
+  }
+  const totalKwh = active.reduce((sum, s) => sum + s.kwh, 0);
+
+  return (
+    <div class="share">
+      <div class="share__bar" role="img" aria-label="Charging energy share by source">
+        {active.map((s) => (
+          <div
+            key={s.cls}
+            class="share__seg"
+            style={{ width: `${(s.kwh / totalKwh) * 100}%`, backgroundColor: SHARE_COLORS[s.cls] }}
+            title={`${CHARGER_CLASS_LABEL[s.cls]}: ${formatNumber(s.kwh, 'kWh', 1)} (${s.pct}%)`}
+          />
+        ))}
+      </div>
+      <div class="share__legend">
+        {active.map((s) => (
+          <div key={s.cls} class="share__item">
+            <span class="share__dot" style={{ backgroundColor: SHARE_COLORS[s.cls] }} aria-hidden="true" />
+            <span class="share__name">{CHARGER_CLASS_LABEL[s.cls]}</span>
+            <span class="share__val num">
+              {formatNumber(s.kwh, 'kWh', 1)} · {s.pct}%
+            </span>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

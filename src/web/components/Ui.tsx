@@ -1,6 +1,7 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { formatRelative } from '../lib/format.ts';
+import { HapticButton } from './Haptic.tsx';
 
 export function Card({
   title,
@@ -30,13 +31,13 @@ export function StatTile({ label, value, sub }: { label: string; value: string; 
   return (
     <div class="stat-tile">
       <span class="stat-tile__label">{label}</span>
-      <span class="stat-tile__value">{value}</span>
+      <span class="stat-tile__value num">{value}</span>
       {sub && <span class="stat-tile__sub">{sub}</span>}
     </div>
   );
 }
 
-export type BadgeTone = 'neutral' | 'ok' | 'warn' | 'accent' | 'info';
+export type BadgeTone = 'neutral' | 'ok' | 'warn' | 'danger' | 'accent' | 'info';
 
 export function Badge({ tone = 'neutral', children }: { tone?: BadgeTone; children: ComponentChildren }) {
   return <span class={`badge badge--${tone}`}>{children}</span>;
@@ -57,9 +58,9 @@ export function ErrorState({ message, onRetry }: { message: string; onRetry?: ()
     <div class="error-state" role="alert">
       <p class="error-state__msg">{message}</p>
       {onRetry && (
-        <button type="button" class="btn" onClick={onRetry}>
+        <HapticButton class="btn" onClick={onRetry}>
           Retry
-        </button>
+        </HapticButton>
       )}
     </div>
   );
@@ -105,7 +106,7 @@ export function OfflineBanner() {
 
 export function RefreshButton({ onClick, spinning = false }: { onClick: () => void; spinning?: boolean }) {
   return (
-    <button type="button" class="icon-btn" onClick={onClick} aria-label="Refresh" title="Refresh">
+    <HapticButton class="icon-btn" onClick={onClick} aria-label="Refresh" title="Refresh">
       <svg
         class={spinning ? 'spin' : ''}
         width="18"
@@ -121,6 +122,86 @@ export function RefreshButton({ onClick, spinning = false }: { onClick: () => vo
         <path d="M21 12a9 9 0 1 1-2.64-6.36" />
         <polyline points="21 3 21 9 15 9" />
       </svg>
-    </button>
+    </HapticButton>
+  );
+}
+
+export function SettingsButton({ onClick }: { onClick: () => void }) {
+  return (
+    <HapticButton class="icon-btn" onClick={onClick} aria-label="Settings" title="Settings">
+      <svg
+        width="18"
+        height="18"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.9"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <circle cx="12" cy="12" r="3" />
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+      </svg>
+    </HapticButton>
+  );
+}
+
+export function ChevronRight() {
+  return (
+    <svg
+      class="chevron"
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="2.2"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <polyline points="9 18 15 12 9 6" />
+    </svg>
+  );
+}
+
+export interface SegmentOption<T extends string> {
+  value: T;
+  label: string;
+}
+
+/** iOS-style segmented control with haptic ticks on selection. */
+export function SegmentedControl<T extends string>({
+  options,
+  value,
+  onChange,
+  ariaLabel,
+}: {
+  options: readonly SegmentOption<T>[];
+  value: T;
+  onChange: (next: T) => void;
+  ariaLabel: string;
+}) {
+  return (
+    <div class="segmented" role="tablist" aria-label={ariaLabel}>
+      {options.map((opt) => {
+        const active = opt.value === value;
+        return (
+          <HapticButton
+            key={opt.value}
+            role="tab"
+            aria-selected={active}
+            wrapClassName="segmented__wrap"
+            class={active ? 'segmented__btn segmented__btn--active' : 'segmented__btn'}
+            onClick={() => {
+              if (!active) onChange(opt.value);
+            }}
+          >
+            {opt.label}
+          </HapticButton>
+        );
+      })}
+    </div>
   );
 }

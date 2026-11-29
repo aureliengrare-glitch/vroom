@@ -6,11 +6,13 @@ import { getAuthStatus } from './auth.ts';
 import { TabBar } from './components/TabBar.tsx';
 import { ErrorState, OfflineBanner } from './components/Ui.tsx';
 import { configureFormat } from './lib/format.ts';
+import { SettingsProvider } from './lib/settings-context.tsx';
 import { navigate, ROUTES, useRoute } from './router.ts';
 import { ChargesView } from './views/Charges.tsx';
 import { LiveView } from './views/Live.tsx';
 import { LoginView } from './views/Login.tsx';
 import { MapView } from './views/Map.tsx';
+import { SettingsView } from './views/Settings.tsx';
 import { SetupView } from './views/Setup.tsx';
 import { StatsView } from './views/Stats.tsx';
 import { TripsView } from './views/Trips.tsx';
@@ -52,7 +54,7 @@ export function App() {
 
   const handleAuthSuccess = useCallback(async () => {
     await loadAuth();
-    navigate(ROUTES.live, true);
+    navigate(ROUTES.car, true);
   }, [loadAuth]);
 
   const handleLogout = useCallback(() => {
@@ -109,18 +111,23 @@ export function App() {
   }
 
   const isMap = route === ROUTES.map;
+  const isSettings = route === ROUTES.settings;
+  const isCharging = route === ROUTES.charging || route === ROUTES.charges;
 
   return (
-    <div class="shell">
-      <OfflineBanner />
-      <main class={isMap ? 'content content--map' : 'content'}>
-        {route === ROUTES.live && <LiveView />}
-        {route === ROUTES.map && <MapView />}
-        {route === ROUTES.trips && <TripsView />}
-        {route === ROUTES.charges && <ChargesView />}
-        {route === ROUTES.stats && <StatsView authStatus={auth} onLogout={handleLogout} />}
-      </main>
-      <TabBar route={route} />
-    </div>
+    <SettingsProvider authenticated={auth.authenticated}>
+      <div class="shell">
+        <OfflineBanner />
+        <main class={isMap ? 'content content--map' : isSettings ? 'content content--settings' : 'content'}>
+          {route === ROUTES.car && <LiveView appName={auth.appName} />}
+          {route === ROUTES.map && <MapView />}
+          {route === ROUTES.trips && <TripsView />}
+          {isCharging && <ChargesView />}
+          {route === ROUTES.stats && <StatsView />}
+          {isSettings && <SettingsView authStatus={auth} onLogout={handleLogout} />}
+        </main>
+        {!isSettings && <TabBar route={route} />}
+      </div>
+    </SettingsProvider>
   );
 }

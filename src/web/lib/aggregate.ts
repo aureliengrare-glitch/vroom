@@ -1,6 +1,8 @@
+import { CHARGER_CLASSES, type ChargerClass, chargeCost, classifyCharge } from '../../shared/charging.ts';
+import type { AppSettings, ChargeCostOverride } from '../../shared/settings.ts';
 import { toNumber } from '../../shared/units.ts';
-import type { Charge, TelemetryEvent, Trip } from '../../shared/upstream-types.ts';
-import { getTimeZone } from './format.ts';
+import type { BatteryDay, Charge, TelemetryEvent, Trip } from '../../shared/upstream-types.ts';
+import { formatMonthKey, getTimeZone } from './format.ts';
 
 export interface BucketPoint {
   key: string;
@@ -137,4 +139,188 @@ export function socSeries(events: readonly TelemetryEvent[]): TimeSeriesPoint[] 
   }
   pts.sort((a, b) => a.ts - b.ts);
   return pts;
+}
+
+export interface MonthlySourceShare {
+  cls: ChargerClass;
+  kwh: number;
+  pct: number;
+  cost: number | null;
+  sessions: number;
+}
+
+export interface MonthlySummary {
+  key: string; // YYYY-MM
+  label: string;
+  distanceKm: number;
+  tripCount: number;
+  energyUsedKwh: number;
+  avgWhPerKm: number | null;
+  energyChargedKwh: number;
+  chargeCount: number;
+  totalCost: number | null;
+  pricedCharges: number;
+  currency: string;
+  shares: Record<ChargerClass, MonthlySourceShare>;
+}
+
+/**
+ * Monthly summary over the last `months` local calendar months (newest month first).
+ * Combines trip distance, trip energy / Wh/km, charged kWh, charging cost, and charger-type share.
+ */
+export function monthlyStats(
+  trips: readonly Trip[],
+  charges: readonly Charge[],
+  settings: AppSettings,
+  overrides: readonly ChargeCostOverride[],
+  months = 6,
+  now = Date.now(),
+): MonthlySummary[] {
+  const today = madridYmd(now);
+  const buckets = new Map<
+    string,
+    {
+      year: number;
+      month: number;
+      distanceKm: number;
+      tripCount: number;
+      energyUsedKwh: number;
+      energyTripKm: number;
+      whSamples: number[];
+      energyChargedKwh: number;
+      chargeCount: number;
+      totalCost: number;
+      pricedCharges: number;
+      byClass: Record<ChargerClass, { kwh: number; cost: number; priced: number; sessions: number }>;
+    }
+  >();
+
+  const keys: string[] = [];
+  for (let i = 0; i < months; i += 1) {
+    const d = new Date(Date.UTC(today.year, today.month - 1 - i, 15));
+    const year = d.getUTCFullYear();
+    const month = d.getUTCMonth() + 1;
+    const key = `${year}-${String(month).padStart(2, '0')}`;
+    keys.push(key);
+    buckets.set(key, {
+      year,
+      month,
+      distanceKm: 0,
+      tripCount: 0,
+      energyUsedKwh: 0,
+      energyTripKm: 0,
+      whSamples: [],
+      energyChargedKwh: 0,
+      chargeCount: 0,
+      totalCost: 0,
+      pricedCharges: 0,
+      byClass: {
+        home: { kwh: 0, cost: 0, priced: 0, sessions: 0 },
+        supercharger: { kwh: 0, cost: 0, priced: 0, sessions: 0 },
+        dc: { kwh: 0, cost: 0, priced: 0, sessions: 0 },
+        ac_other: { kwh: 0, cost: 0, priced: 0, sessions: 0 },
+      },
+    });
+  }
+
+  for (const trip of trips) {
+    const ms = Date.parse(trip.started_at);
+    if (!Number.isFinite(ms)) continue;
+    const { year, month } = madridYmd(ms);
+    const bucket = buckets.get(`${year}-${String(month).padStart(2, '0')}`);
+    if (!bucket) continue;
+    bucket.tripCount += 1;
+    const dist = typeof trip.distance_km === 'number' && Number.isFinite(trip.distance_km) ? trip.distance_km : 0;
+    bucket.distanceKm += dist;
+    if (typeof trip.energy_used_kwh === 'number' && Number.isFinite(trip.energy_used_kwh)) {
+      bucket.energyUsedKwh += trip.energy_used_kwh;
+      if (dist > 0) bucket.energyTripKm += dist;
+    }
+    if (typeof trip.wh_per_km === 'number' && Number.isFinite(trip.wh_per_km)) {
+      bucket.whSamples.push(trip.wh_per_km);
+    }
+  }
+
+  for (const charge of charges) {
+    const ms = Date.parse(charge.started_at);
+    if (!Number.isFinite(ms)) continue;
+    const { year, month } = madridYmd(ms);
+    const bucket = buckets.get(`${year}-${String(month).padStart(2, '0')}`);
+    if (!bucket) continue;
+    bucket.chargeCount += 1;
+    const kwh =
+      typeof charge.energy_added_kwh === 'number' && Number.isFinite(charge.energy_added_kwh)
+        ? charge.energy_added_kwh
+        : 0;
+    bucket.energyChargedKwh += kwh;
+    const cls = classifyCharge(charge, settings) ?? 'ac_other';
+    const slot = bucket.byClass[cls];
+    slot.kwh += kwh;
+    slot.sessions += 1;
+    const cost = chargeCost(charge, settings, overrides);
+    if (cost !== null) {
+      bucket.totalCost += cost.amount;
+      bucket.pricedCharges += 1;
+      slot.cost += cost.amount;
+      slot.priced += 1;
+    }
+  }
+
+  return keys.flatMap((key) => {
+    const b = buckets.get(key);
+    if (!b) return [];
+    const avgWhPerKm =
+      b.energyTripKm > 0 && b.energyUsedKwh > 0
+        ? Math.round((b.energyUsedKwh * 1000) / b.energyTripKm)
+        : b.whSamples.length > 0
+          ? Math.round(b.whSamples.reduce((acc, v) => acc + v, 0) / b.whSamples.length)
+          : null;
+    const shares = {} as Record<ChargerClass, MonthlySourceShare>;
+    for (const cls of CHARGER_CLASSES) {
+      const slot = b.byClass[cls];
+      shares[cls] = {
+        cls,
+        kwh: Math.round(slot.kwh * 10) / 10,
+        pct: b.energyChargedKwh > 0 ? Math.round((slot.kwh / b.energyChargedKwh) * 100) : 0,
+        cost: slot.priced > 0 ? Math.round(slot.cost * 100) / 100 : null,
+        sessions: slot.sessions,
+      };
+    }
+    return {
+      key,
+      label: formatMonthKey(b.year, b.month),
+      distanceKm: Math.round(b.distanceKm * 10) / 10,
+      tripCount: b.tripCount,
+      energyUsedKwh: Math.round(b.energyUsedKwh * 10) / 10,
+      avgWhPerKm,
+      energyChargedKwh: Math.round(b.energyChargedKwh * 10) / 10,
+      chargeCount: b.chargeCount,
+      totalCost: b.pricedCharges > 0 ? Math.round(b.totalCost * 100) / 100 : null,
+      pricedCharges: b.pricedCharges,
+      currency: settings.currency,
+      shares,
+    };
+  });
+}
+
+/** Chronological battery health series from newest-first /api/battery rows. */
+export function batteryHealthSeries(days: readonly BatteryDay[]): {
+  rangeAt100: TimeSeriesPoint[];
+  nominalPack: TimeSeriesPoint[];
+} {
+  const rangeAt100: TimeSeriesPoint[] = [];
+  const nominalPack: TimeSeriesPoint[] = [];
+  for (const day of days) {
+    const ts = Date.parse(day.ts);
+    if (!Number.isFinite(ts)) continue;
+    if (typeof day.range_at_100_km === 'number' && Number.isFinite(day.range_at_100_km)) {
+      rangeAt100.push({ ts, value: day.range_at_100_km });
+    }
+    if (typeof day.nominal_full_pack_kwh === 'number' && Number.isFinite(day.nominal_full_pack_kwh)) {
+      nominalPack.push({ ts, value: day.nominal_full_pack_kwh });
+    }
+  }
+  rangeAt100.sort((a, b) => a.ts - b.ts);
+  nominalPack.sort((a, b) => a.ts - b.ts);
+  return { rangeAt100, nominalPack };
 }
