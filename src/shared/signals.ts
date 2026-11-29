@@ -95,7 +95,10 @@ export interface LatLon {
   lon: number;
 }
 
-/** Active navigation destination. A null member means that signal was absent or invalid. */
+/**
+ * Parsed navigation destination signals. A null member means that signal was absent or invalid.
+ * May hold leftover values after parking; use isActiveNavigation() to check if a route is active.
+ */
 export interface Destination {
   /** DestinationName. */
   name: string | null;
@@ -226,7 +229,10 @@ export interface LiveStatus {
   odometerKm: Timed<number> | null;
   firmware: Timed<string> | null;
   location: Timed<LatLon> | null;
-  /** Null when not navigating (neither a valid DestinationName nor a valid DestinationLocation). */
+  /**
+   * Parsed DestinationName / DestinationLocation (null when both are absent or invalid).
+   * May hold leftover values after parking; use isActiveNavigation() before showing the Navigation card.
+   */
   destination: Destination | null;
   /** MinutesToArrival. */
   minutesToArrival: Timed<number> | null;
@@ -320,7 +326,10 @@ function parseLocation(row: LatestSignal | undefined): Timed<LatLon> | null {
   }
 }
 
-/** The destination is present as soon as its name or its coordinates are. */
+/**
+ * Parse raw DestinationName / DestinationLocation so leftover values stay inspectable;
+ * use isActiveNavigation() to decide whether a route is actually active in the UI.
+ */
 function parseDestination(
   nameRow: LatestSignal | undefined,
   locationRow: LatestSignal | undefined,
@@ -637,4 +646,36 @@ export function parseLatest(vin: string, rows: readonly LatestSignal[]): LiveSta
     charging,
     software,
   };
+}
+
+/**
+ * True only when telemetry confirms an active, in-progress navigation route.
+ *
+ * Tesla Fleet Telemetry does not reliably clear leftover DestinationLocation or
+ * ExpectedEnergyPercentAtTripArrival when no route is active (for example after
+ * parking). Callers should also hide the Navigation card when live data is stale.
+ */
+export function isActiveNavigation(status: LiveStatus): boolean {
+  if (!status.destination) return false;
+  const gear = status.gear?.value;
+  if (gear !== 'D' && gear !== 'R' && gear !== 'N') return false;
+  const hasPositiveEta =
+    status.minutesToArrival !== null &&
+    Number.isFinite(status.minutesToArrival.value) &&
+    status.minutesToArrival.value > 0;
+  const hasPositiveDistance =
+    status.distanceToArrivalKm !== null &&
+    Number.isFinite(status.distanceToArrivalKm.value) &&
+    status.distanceToArrivalKm.value > 0;
+  return hasPositiveEta || hasPositiveDistance;
+}
+
+/**
+ * Human-readable destination label for the Navigation card.
+ * Uses DestinationName when present and non-empty; otherwise falls back to a
+ * generic label and never exposes raw coordinates.
+ */
+export function destinationLabel(destination: Destination | null | undefined): string {
+  const name = destination?.name?.trim();
+  return name ? name : 'Destination';
 }
