@@ -8,6 +8,7 @@ import { SimpleWebAuthnService } from '../../src/server/auth/webauthn.ts';
 import { loadConfig } from '../../src/server/config.ts';
 import type { Logger } from '../../src/server/logger.ts';
 import type { UpstreamClient } from '../../src/server/proxy/upstream.ts';
+import { SqliteSettingsStore } from '../../src/server/settings/store.ts';
 
 export const TEST_ORIGIN = 'http://localhost:5173';
 
@@ -47,11 +48,15 @@ export function fakeUpstream(body: unknown = { ok: true }): UpstreamClient & { c
 export function buildTestApp(overrides: Partial<AppDeps> = {}) {
   const clock = fakeClock();
   const config = loadConfig({ ORIGIN: TEST_ORIGIN, RP_ID: 'localhost', DATA_DIR: ':memory:' });
-  const store = overrides.store ?? memoryStore();
+  const db = new DatabaseSync(':memory:');
+  db.exec('PRAGMA foreign_keys = ON');
+  migrate(db);
+  const store = overrides.store ?? new SqliteAuthStore(db);
   const deps: AppDeps = {
     config,
     logger: silentLogger,
     store,
+    settings: overrides.settings ?? new SqliteSettingsStore(db),
     setupPairing: new SetupPairingService({ store, now: clock.now }),
     sessions: new SessionManager({
       store,

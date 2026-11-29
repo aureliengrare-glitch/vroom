@@ -124,6 +124,22 @@ export const MIGRATIONS: readonly string[] = [
   ALTER TABLE setup_requests ADD COLUMN ip_hash TEXT NOT NULL DEFAULT '';
   ALTER TABLE setup_requests ADD COLUMN user_agent TEXT;
   `,
+  // Schema v4 (0.3.0): owner settings (one row per key, JSON value) and per-session manual
+  // charge costs. Lives in the same file so one DB handle serves auth and settings.
+  `
+  CREATE TABLE settings (
+    key        TEXT    PRIMARY KEY,
+    value      TEXT    NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE TABLE charge_cost_overrides (
+    vin        TEXT    NOT NULL,
+    charge_id  INTEGER NOT NULL,
+    cost       REAL    NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (vin, charge_id)
+  );
+  `,
 ];
 
 export function openAuthDatabase(dataDir: string): DatabaseSync {

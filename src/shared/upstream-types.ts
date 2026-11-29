@@ -52,12 +52,20 @@ export interface Trip {
   dest_lat: number | null;
   dest_lon: number | null;
   status: RecordStatus;
+  /** Derived at trip close (ingestor 0.3.0+; absent from an older ingestor). */
+  avg_speed_kmh?: number | null;
+  /** EnergyRemaining delta, else SOC delta x NominalFullPackEnergyKwh (kWh). */
+  energy_used_kwh?: number | null;
+  wh_per_km?: number | null;
+  avg_outside_temp_c?: number | null;
 }
 
 export interface TripsResponse {
   vin: string;
   trips: Trip[];
 }
+
+export type ChargerClass = 'supercharger' | 'dc' | 'ac';
 
 export interface Charge {
   id: number;
@@ -72,11 +80,66 @@ export interface Charge {
   lat: number | null;
   lon: number | null;
   status: RecordStatus;
+  /** Derived at session close (ingestor 0.3.0+; absent from an older ingestor). */
+  avg_power_kw?: number | null;
+  /** Telemetry-only class; "ac" is split into home / other by the dashboard (home setting). */
+  charger_class?: ChargerClass | null;
+  /** FastCharger enum name without prefix: Supercharger, CHAdeMO, Combo (CCS), GB, Other… */
+  fast_charger_type?: string | null;
+  /** CableType enum name without prefix: IEC, SAE, GB_AC, GB_DC, SNA. */
+  cable_type?: string | null;
+  peak_voltage_v?: number | null;
+  pack_voltage_v?: number | null;
+  pack_current_a?: number | null;
+  charge_amps?: number | null;
+  phases?: number | null;
 }
 
 export interface ChargesResponse {
   vin: string;
   charges: Charge[];
+}
+
+/** One vehicle alert (Fleet Telemetry `alerts` record). Active while ended_at is null. */
+export interface VehicleAlert {
+  id: number;
+  /** Raw Tesla alert name, e.g. "TirePressureLow". */
+  name: string;
+  /** Audiences (Customer, Service, ServiceFix) as streamed; null when unknown. */
+  audiences: string[] | null;
+  started_at: IsoUtc;
+  ended_at: IsoUtc | null;
+  status: 'active' | 'ended';
+}
+
+export interface AlertsResponse {
+  vin: string;
+  /** Newest first by started_at. */
+  alerts: VehicleAlert[];
+}
+
+/** Battery health sample: the highest-SOC (>= 50 %) sample of a UTC day. */
+export interface BatteryDay {
+  ts: IsoUtc;
+  soc: number | null;
+  /** EstBatteryRange in km. */
+  range_km: number | null;
+  /** RatedRange in km. */
+  rated_range_km: number | null;
+  /** rated (else estimated) range / SOC x 100, km. */
+  range_at_100_km: number | null;
+  energy_remaining_kwh: number | null;
+  nominal_full_pack_kwh: number | null;
+  module_temp_min_c: number | null;
+  module_temp_max_c: number | null;
+  /** 0 / 1 from the ingestor. */
+  battery_heater_on: number | null;
+}
+
+export interface BatteryResponse {
+  vin: string;
+  /** Newest first. */
+  days: BatteryDay[];
 }
 
 export interface TelemetryEvent {
@@ -99,7 +162,16 @@ export interface StatsResponse {
 }
 
 /** Proxied endpoint names, i.e. /api/<name> -> UPSTREAM_URL/<name>. */
-export const UPSTREAM_ENDPOINTS = ['latest', 'trips', 'charges', 'events', 'stats', 'health'] as const;
+export const UPSTREAM_ENDPOINTS = [
+  'latest',
+  'trips',
+  'charges',
+  'events',
+  'stats',
+  'health',
+  'alerts',
+  'battery',
+] as const;
 export type UpstreamEndpoint = (typeof UPSTREAM_ENDPOINTS)[number];
 
 export interface UpstreamResponseMap {
@@ -109,6 +181,8 @@ export interface UpstreamResponseMap {
   events: EventsResponse;
   stats: StatsResponse;
   health: HealthResponse;
+  alerts: AlertsResponse;
+  battery: BatteryResponse;
 }
 
 /** Query parameters accepted by the upstream (and forwarded by the proxy after validation). */

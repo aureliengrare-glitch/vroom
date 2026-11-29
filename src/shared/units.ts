@@ -35,3 +35,25 @@ export function toNumber(valueNum: MaybeNumber, valueText?: string | null): numb
   }
   return null;
 }
+
+/**
+ * Compares a firmware string ("2024.44.25.3 a1b2c3d4e5f6") with a minimum version ("2024.44.32")
+ * on its numeric components. Null when either cannot be parsed, so callers can decide what to assume.
+ */
+export function firmwareAtLeast(version: string | null | undefined, min: string): boolean | null {
+  const parse = (s: string): number[] | null => {
+    const head = s.trim().split(/\s+/)[0];
+    if (!head || !/^\d+(\.\d+)+/.test(head)) return null;
+    const parts = head.split('.').map((p) => Number(p));
+    return parts.every((p) => Number.isInteger(p)) ? parts : null;
+  };
+  const a = version ? parse(version) : null;
+  const b = parse(min);
+  if (!a || !b) return null;
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i += 1) {
+    const diff = (a[i] ?? 0) - (b[i] ?? 0);
+    if (diff !== 0) return diff > 0;
+  }
+  return true;
+}

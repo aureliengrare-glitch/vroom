@@ -179,11 +179,19 @@ describe('FetchUpstreamClient integration', () => {
       const client = new FetchUpstreamClient(`http://127.0.0.1:${port}`, 2000);
       const latest = await client.get('latest', {});
       expect(latest.status).toBe(200);
-      expect(JSON.parse(latest.body).vin).toBe('5YJ3E1EA7KF000001');
+      expect(JSON.parse(latest.body).vin).toBe('5YJ0000000M0CK000');
 
       const events = await client.get('events', { signal: 'Soc', limit: 5 });
       expect(events.status).toBe(200);
       expect(JSON.parse(events.body).events).toHaveLength(5);
+
+      const alerts = await client.get('alerts', { limit: 10 });
+      expect(alerts.status).toBe(200);
+      expect(JSON.parse(alerts.body).alerts.length).toBeGreaterThan(0);
+
+      const battery = await client.get('battery', { limit: 30 });
+      expect(battery.status).toBe(200);
+      expect(JSON.parse(battery.body).days).toHaveLength(30);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

@@ -1,17 +1,23 @@
 /**
  * Mock of the telemetry ingestor API for local dev (npm run dev:mock) and tests.
- * Serves fixtures with timestamps shifted so the newest one is "now", plus a generated
- * /events series. Fixture coordinates are generic Valencia-city points, not real car data.
+ * Serves fixtures with timestamps shifted so the newest one is "now", plus generated
+ * /events, /battery (~12 months) and 6-month historical trips/charges behind the fixture rows.
+ * Fixture coordinates are generic central Madrid points (around Puerta del Sol), not real car data.
  *
- * Env: MOCK_PORT (default 8797), MOCK_EMPTY=1 (empty trips/charges/events for empty states).
+ * Env: MOCK_PORT (default 8797), MOCK_EMPTY=1 (empty trips/charges/events/alerts/battery for empty states).
  */
 import { readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type {
+  AlertsResponse,
+  BatteryDay,
+  BatteryResponse,
+  Charge,
   ChargesResponse,
   EventsResponse,
   LatestResponse,
   TelemetryEvent,
+  Trip,
   TripsResponse,
 } from '../shared/upstream-types.ts';
 
@@ -19,8 +25,9 @@ const fixture = <T>(name: string): T =>
   JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8')) as T;
 
 const latest = fixture<LatestResponse>('latest');
-const trips = fixture<TripsResponse>('trips');
-const charges = fixture<ChargesResponse>('charges');
+const tripsFixture = fixture<TripsResponse>('trips');
+const chargesFixture = fixture<ChargesResponse>('charges');
+const alertsFixture = fixture<AlertsResponse>('alerts');
 const VIN = latest.vin;
 const newest = Math.max(...latest.latest.map((s) => Date.parse(s.updated_at)));
 
@@ -46,6 +53,149 @@ function generateEvents(signal: string, limit: number, now: number): TelemetryEv
   return out;
 }
 
+/**
+ * Newest-first ~12-month daily battery health series (365 days, SOC >= 50%).
+ * Shows realistic gentle pack settling (~75.5 -> 74.7 kWh) and ~522 -> 514 km rated range at 100%.
+ */
+function generateBatteryDays(limit: number, now: number): BatteryDay[] {
+  const count = Math.min(limit, 365);
+  const out: BatteryDay[] = [];
+  const dayMs = 86_400_000;
+  for (let i = 0; i < count; i++) {
+    // i = 0 is today, i = 364 is 1 year ago.
+    const progress = (count - 1 - i) / Math.max(1, count - 1); // 0 oldest -> 1 newest
+    const ts = now - i * dayMs;
+    const wave = Math.sin(i * 0.25) * 1.4 + Math.cos(i * 0.05) * 1.8;
+    const soc = Math.round((72 + 12 * Math.sin(i * 0.6)) * 10) / 10;
+    const rangeAt100 = Math.round((522 - progress * 8 + wave) * 10) / 10;
+    const ratedRange = Math.round(((rangeAt100 * soc) / 100) * 10) / 10;
+    const estRange = Math.round(ratedRange * 0.96 * 10) / 10;
+    const nominalPack = Math.round((75.6 - progress * 0.7 + Math.sin(i * 0.15) * 0.12) * 100) / 100;
+    const energyRem = Math.round(((nominalPack * soc) / 100) * 10) / 10;
+    const seasonalTemp = 16 + 7 * Math.sin(((i + 40) / 365) * 2 * Math.PI);
+    const minTemp = Math.round((seasonalTemp - 1.2) * 10) / 10;
+    const maxTemp = Math.round((seasonalTemp + 1.4) * 10) / 10;
+    out.push({
+      ts: new Date(ts).toISOString(),
+      soc,
+      range_km: estRange,
+      rated_range_km: ratedRange,
+      range_at_100_km: rangeAt100,
+      energy_remaining_kwh: energyRem,
+      nominal_full_pack_kwh: nominalPack,
+      module_temp_min_c: minTemp,
+      module_temp_max_c: maxTemp,
+      battery_heater_on: minTemp < 10 ? 1 : 0,
+    });
+  }
+  return out;
+}
+
+/**
+ * Deterministic 6-month trip history appended after the fixture rows so monthly stats have 6 full months.
+ * All coordinates are generic central Madrid points.
+ */
+function buildTrips(deltaMs: number): Trip[] {
+  const base = shift(tripsFixture.trips, deltaMs);
+  const oldestMs = base.length > 0 ? Math.min(...base.map((t) => Date.parse(t.started_at))) : Date.now();
+  const extra: Trip[] = [];
+  const dayMs = 86_400_000;
+  let odo = 11_780;
+  // ~180 days back, one trip every 3 days (60 historical trips spanning 6 months).
+  for (let i = 1; i <= 60; i++) {
+    const startMs = oldestMs - i * 3 * dayMs;
+    const isWeekendTrip = i % 5 === 0;
+    const dist = isWeekendTrip ? 74 + (i % 7) * 8 : 22 + (i % 6) * 5;
+    const durationMin = isWeekendTrip ? Math.round((dist / 78) * 60) : Math.round((dist / 42) * 60);
+    const endMs = startMs + durationMin * 60_000;
+    const whPerKm = Math.round((isWeekendTrip ? 168 + (i % 5) * 4 : 152 + (i % 4) * 5) * 10) / 10;
+    const energyUsed = Math.round(((dist * whPerKm) / 1000) * 100) / 100;
+    const socDrop = Math.round((energyUsed / 75) * 100);
+    const startSoc = 82;
+    const endSoc = Math.max(20, startSoc - socDrop);
+    const endOdo = Math.round(odo * 10) / 10;
+    const startOdo = Math.round((odo - dist) * 10) / 10;
+    odo = startOdo;
+    extra.push({
+      id: 1000 - i,
+      started_at: new Date(startMs).toISOString(),
+      ended_at: new Date(endMs).toISOString(),
+      start_lat: 40.415,
+      start_lon: -3.71,
+      end_lat: isWeekendTrip ? 40.631 : 40.4388,
+      end_lon: isWeekendTrip ? -3.998 : -3.677,
+      start_odometer_km: startOdo,
+      end_odometer_km: endOdo,
+      distance_km: Math.round(dist * 10) / 10,
+      start_soc: startSoc,
+      end_soc: endSoc,
+      max_speed_kmh: isWeekendTrip ? 122 : 94,
+      avg_speed_kmh: Math.round((dist / (durationMin / 60)) * 10) / 10,
+      energy_used_kwh: energyUsed,
+      wh_per_km: whPerKm,
+      avg_outside_temp_c: Math.round((14 + 6 * Math.sin(i * 0.25)) * 10) / 10,
+      dest_name: isWeekendTrip ? 'Sierra de Guadarrama' : i % 2 === 0 ? 'Work' : 'Home',
+      dest_lat: isWeekendTrip ? 40.631 : 40.4388,
+      dest_lon: isWeekendTrip ? -3.998 : -3.677,
+      status: 'closed',
+    });
+  }
+  return [...base, ...extra];
+}
+
+/**
+ * Deterministic 6-month charging history appended after the fixture rows so monthly charging costs
+ * and charger-type shares span 6 months (Home AC, Supercharger, CCS DC, and other AC).
+ */
+function buildCharges(deltaMs: number): Charge[] {
+  const base = shift(chargesFixture.charges, deltaMs);
+  const oldestMs = base.length > 0 ? Math.min(...base.map((c) => Date.parse(c.started_at))) : Date.now();
+  const extra: Charge[] = [];
+  const dayMs = 86_400_000;
+  // ~180 days back, one charge every 4.5 days (40 historical sessions spanning 6 months).
+  for (let i = 1; i <= 40; i++) {
+    const startMs = oldestMs - Math.round(i * 4.5 * dayMs);
+    const kind = i % 5 === 0 ? 'supercharger' : i % 7 === 0 ? 'dc' : i % 6 === 0 ? 'ac_away' : 'home';
+    const isDc = kind === 'supercharger' || kind === 'dc';
+    const energy =
+      kind === 'supercharger'
+        ? 42 + (i % 4) * 5
+        : kind === 'dc'
+          ? 32 + (i % 3) * 4
+          : kind === 'ac_away'
+            ? 14 + (i % 4) * 3
+            : 22 + (i % 5) * 4;
+    const durationMin = isDc ? 24 + (i % 4) * 6 : Math.round((energy / 9.2) * 60);
+    const endMs = startMs + durationMin * 60_000;
+    const startSoc = isDc ? 18 + (i % 12) : 42 + (i % 14);
+    const endSoc = Math.min(90, Math.round(startSoc + (energy / 75) * 100));
+    extra.push({
+      id: 2000 - i,
+      started_at: new Date(startMs).toISOString(),
+      ended_at: new Date(endMs).toISOString(),
+      start_soc: startSoc,
+      end_soc: endSoc,
+      energy_added_kwh: Math.round(energy * 10) / 10,
+      max_power_kw: kind === 'supercharger' ? 165 : kind === 'dc' ? 108 : 11.0,
+      avg_power_kw: kind === 'supercharger' ? 92.4 : kind === 'dc' ? 61.5 : 8.2,
+      charger_type: isDc ? 'dc' : 'ac',
+      charger_class: kind === 'supercharger' ? 'supercharger' : kind === 'dc' ? 'dc' : 'ac',
+      fast_charger_type: kind === 'supercharger' ? 'Supercharger' : kind === 'dc' ? 'Combo' : null,
+      cable_type: 'IEC',
+      peak_voltage_v: isDc ? null : 232.4,
+      pack_voltage_v: isDc ? 384.2 : 371.8,
+      pack_current_a: isDc ? 132.0 : -16.1,
+      charge_amps: isDc ? null : 16,
+      phases: isDc ? 0 : 3,
+      // Home AC sits at the fixture's Madrid home point (40.415, -3.71); away AC sits at Plaza de Colón.
+      lat: kind === 'home' ? 40.415 : kind === 'ac_away' ? 40.4253 : 40.4531,
+      lon: kind === 'home' ? -3.71 : kind === 'ac_away' ? -3.6908 : -3.69,
+      status: 'closed',
+    });
+  }
+  return [...base, ...extra];
+}
+
 export function createMockUpstream(options: { empty?: boolean } = {}): Server {
   return createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://mock');
@@ -64,17 +214,31 @@ export function createMockUpstream(options: { empty?: boolean } = {}): Server {
         return send(200, {
           ok: true,
           events: 12345,
-          trips: options.empty ? 0 : trips.trips.length,
-          charges: options.empty ? 0 : charges.charges.length,
+          trips: options.empty ? 0 : tripsFixture.trips.length,
+          charges: options.empty ? 0 : chargesFixture.charges.length,
           latest_event_ts: new Date(now - 60_000).toISOString(),
           expected_vin: VIN,
         });
       case '/latest':
         return send(200, shift(latest, delta));
       case '/trips':
-        return send(200, { vin: VIN, trips: options.empty ? [] : shift(trips.trips, delta).slice(0, limit) });
+        return send(200, { vin: VIN, trips: options.empty ? [] : buildTrips(delta).slice(0, limit) });
       case '/charges':
-        return send(200, { vin: VIN, charges: options.empty ? [] : shift(charges.charges, delta).slice(0, limit) });
+        return send(200, { vin: VIN, charges: options.empty ? [] : buildCharges(delta).slice(0, limit) });
+      case '/alerts': {
+        const body: AlertsResponse = {
+          vin: VIN,
+          alerts: options.empty ? [] : shift(alertsFixture.alerts, delta).slice(0, limit),
+        };
+        return send(200, body);
+      }
+      case '/battery': {
+        const body: BatteryResponse = {
+          vin: VIN,
+          days: options.empty ? [] : generateBatteryDays(limit, now),
+        };
+        return send(200, body);
+      }
       case '/events': {
         const signal = url.searchParams.get('signal') ?? '';
         const body: EventsResponse = { vin: VIN, events: options.empty ? [] : generateEvents(signal, limit, now) };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hoursToMinutes, KM_PER_MILE, milesToKm, mphToKmh, toNumber } from '../../src/shared/units.ts';
+import { firmwareAtLeast, hoursToMinutes, KM_PER_MILE, milesToKm, mphToKmh, toNumber } from '../../src/shared/units.ts';
 
 describe('units', () => {
   it('converts miles to km', () => {
@@ -30,5 +30,17 @@ describe('units', () => {
     expect(toNumber(null, '')).toBeNull();
     expect(toNumber(null, 'abc')).toBeNull();
     expect(toNumber(undefined, null)).toBeNull();
+  });
+
+  it('compares firmware versions on their numeric components', () => {
+    expect(firmwareAtLeast('2024.44.25.3 a1b2c3d4e5f6', '2024.44.32')).toBe(false);
+    expect(firmwareAtLeast('2024.44.32', '2024.44.32')).toBe(true);
+    expect(firmwareAtLeast('2024.45.25.2', '2024.44.32')).toBe(true);
+    expect(firmwareAtLeast('2026.32', '2024.44.32')).toBe(true);
+    expect(firmwareAtLeast('2024.44.100', '2024.44.32')).toBe(true);
+    expect(firmwareAtLeast('2024.9', '2024.44.32')).toBe(false);
+    expect(firmwareAtLeast('2024.44', '2024.44.32')).toBe(false);
+    expect(firmwareAtLeast('not a version', '2024.44.32')).toBeNull();
+    expect(firmwareAtLeast(null, '2024.44.32')).toBeNull();
   });
 });

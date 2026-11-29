@@ -1,4 +1,4 @@
-import { hoursToMinutes, milesToKm, mphToKmh, toNumber } from './units.ts';
+import { firmwareAtLeast, hoursToMinutes, milesToKm, mphToKmh, toNumber } from './units.ts';
 import type { IsoUtc, LatestSignal } from './upstream-types.ts';
 
 /**
@@ -8,40 +8,85 @@ import type { IsoUtc, LatestSignal } from './upstream-types.ts';
 export const SIGNAL = {
   acChargingEnergyIn: 'ACChargingEnergyIn', // kWh
   acChargingPower: 'ACChargingPower', // kW
+  batteryHeaterOn: 'BatteryHeaterOn', // "True" | "False"
   batteryLevel: 'BatteryLevel', // %
+  cableType: 'ChargingCableType', // "CableTypeIEC|SAE|GB_AC|GB_DC|SNA"
+  cabinOverheatProtection: 'CabinOverheatProtectionMode', // "CabinOverheatProtectionModeStateOff|On|FanOnly"
+  chargeAmps: 'ChargeAmps', // A (AC line current)
   chargeLimitSoc: 'ChargeLimitSoc', // %
-  chargeState: 'ChargeState', // "Idle", ...
+  chargerPhases: 'ChargerPhases', // int
+  chargerVoltage: 'ChargerVoltage', // V (noisy)
+  chargePortDoorOpen: 'ChargePortDoorOpen', // "True" | "False"
+  chargeState: 'ChargeState', // "ChargeStateCharging", ...
+  climateKeeperMode: 'ClimateKeeperMode', // "ClimateKeeperModeStateOff|On|Dog|Party"
   dcChargingEnergyIn: 'DCChargingEnergyIn', // kWh
   dcChargingPower: 'DCChargingPower', // kW
-  detailedChargeState: 'DetailedChargeState', // "DetailedChargeStateDisconnected" | ...Charging | ...Complete ...
+  defrostMode: 'DefrostMode', // "DefrostModeStateOff|Normal|Max|AutoDefog"
   destinationLocation: 'DestinationLocation', // value_text JSON {"latitude":..,"longitude":..}, "" when no destination
   destinationName: 'DestinationName', // text, "" when no destination
+  detailedChargeState: 'DetailedChargeState', // "DetailedChargeStateDisconnected" | ...Charging | ...Complete ...
+  doorState: 'DoorState', // value_text JSON {"DriverFront":bool,...,"TrunkFront":frunk,"TrunkRear":trunk}
+  energyRemaining: 'EnergyRemaining', // kWh
   expectedEnergyPercentAtTripArrival: 'ExpectedEnergyPercentAtTripArrival', // %, absent when no destination
   fastChargerPresent: 'FastChargerPresent', // "True" | "False"
+  fastChargerType: 'FastChargerType', // "FastChargerSupercharger" | "FastChargerCombo" (CCS) | "FastChargerCHAdeMO" | ...
+  fdWindow: 'FdWindow', // "WindowStateClosed|PartiallyOpen|Opened"
+  fpWindow: 'FpWindow',
   gear: 'Gear', // "ShiftStateP|R|N|D"
+  hoursToChargeTermination: 'EstimatedHoursToChargeTermination', // hours
+  hvacAcEnabled: 'HvacACEnabled', // "True" | "False"
+  hvacPower: 'HvacPower', // "HvacPowerStateOff|On|Precondition|OverheatProtect"
   insideTemp: 'InsideTemp', // °C
-  outsideTemp: 'OutsideTemp', // °C
   location: 'Location', // value_text JSON {"latitude":..,"longitude":..}
   locked: 'Locked', // "True" | "False"
   milesToArrival: 'MilesToArrival', // MILES, absent when no destination
   minutesToArrival: 'MinutesToArrival', // minutes, absent when no destination
+  moduleTempMax: 'ModuleTempMax', // °C thermistor
+  moduleTempMin: 'ModuleTempMin', // °C thermistor
+  nominalFullPackEnergyKwh: 'NominalFullPackEnergyKwh', // kWh, firmware 2026.32+
   odometer: 'Odometer', // MILES
+  outsideTemp: 'OutsideTemp', // °C
+  packCurrent: 'PackCurrent', // A
+  packVoltage: 'PackVoltage', // V
+  ratedRange: 'RatedRange', // MILES
+  rdWindow: 'RdWindow',
   routeTrafficMinutesDelay: 'RouteTrafficMinutesDelay', // minutes, absent when no destination
+  rpWindow: 'RpWindow',
   sentryMode: 'SentryMode', // "SentryModeStateOff|Idle|Armed|Aware|Panic|Quiet"
   soc: 'Soc', // %
+  softwareUpdateAvailable: 'SoftwareUpdateAvailable', // "True" | "False"
+  softwareUpdateDownloadPercent: 'SoftwareUpdateDownloadPercentComplete', // %
+  softwareUpdateExpectedDurationMinutes: 'SoftwareUpdateExpectedDurationMinutes', // int
+  softwareUpdateInProgress: 'SoftwareUpdateInProgress', // "True" | "False"
+  softwareUpdateInstallPercent: 'SoftwareUpdateInstallationPercentComplete', // %
+  softwareUpdateScheduledStart: 'SoftwareUpdateScheduledStartTime', // timestamp (see formatTeslaTimestamp)
+  softwareUpdateVersion: 'SoftwareUpdateVersion', // text
   timeToFullCharge: 'TimeToFullCharge', // hours, may be empty
-  vehicleSpeed: 'VehicleSpeed', // mph (assumed; labelled km/h after conversion)
+  tpmsHardWarnings: 'TpmsHardWarnings', // value_text JSON {"front_left":true,...} (only true corners)
+  tpmsPressureFl: 'TpmsPressureFl', // bar
+  tpmsPressureFr: 'TpmsPressureFr', // bar
+  tpmsPressureRl: 'TpmsPressureRl', // bar
+  tpmsPressureRr: 'TpmsPressureRr', // bar
+  tpmsSoftWarnings: 'TpmsSoftWarnings', // value_text JSON like tpmsHardWarnings
+  vehicleName: 'VehicleName', // nickname from the Tesla app
+  vehicleSpeed: 'VehicleSpeed', // MILES PER HOUR (Fleet Telemetry docs); labelled km/h after conversion
   version: 'Version', // firmware string
   estBatteryRange: 'EstBatteryRange', // MILES, may be absent
   connectivity: 'connectivity', // value_text JSON
 } as const;
 
-/** Signals whose name starts with this prefix carry a JSON list of active alerts in value_text. */
+/** Signals whose name starts with this prefix carry a JSON list of active alerts in value_text (legacy). */
 export const ALERT_SIGNAL_PREFIX = 'alert:';
 
 export type Gear = 'P' | 'R' | 'N' | 'D';
 export type SentryState = 'Off' | 'Idle' | 'Armed' | 'Aware' | 'Panic' | 'Quiet';
 export type ChargeKind = 'AC' | 'DC';
+export type WindowState = 'Closed' | 'PartiallyOpen' | 'Opened';
+export type HvacPower = 'Off' | 'On' | 'Precondition' | 'OverheatProtect';
+export type ClimateKeeperMode = 'Off' | 'On' | 'Dog' | 'Party';
+export type CabinOverheatProtection = 'Off' | 'On' | 'FanOnly';
+export type DefrostMode = 'Off' | 'Normal' | 'Max' | 'AutoDefog';
+export type Corner = 'fl' | 'fr' | 'rl' | 'rr';
 
 export interface LatLon {
   lat: number;
@@ -62,17 +107,106 @@ export interface Timed<T> {
   updatedAt: IsoUtc;
 }
 
+/** Door / trunk states as streamed: true = open. */
+export interface DoorStates {
+  driverFront: boolean;
+  driverRear: boolean;
+  passengerFront: boolean;
+  passengerRear: boolean;
+  /** TrunkFront in the Doors message. */
+  frunk: boolean;
+  /** TrunkRear in the Doors message. */
+  trunk: boolean;
+}
+
+export type CornerStates = Record<Corner, boolean>;
+
+/**
+ * Security summary. `secure` is null when a needed signal has no data yet: the UI must never
+ * claim the car is secure without data. `missing` lists what is missing and `issues` what is open.
+ */
+export interface SecurityStatus {
+  secure: boolean | null;
+  locked: Timed<boolean> | null;
+  doors: Timed<DoorStates> | null;
+  windows: Record<'fd' | 'fp' | 'rd' | 'rp', Timed<WindowState> | null>;
+  chargePortOpen: Timed<boolean> | null;
+  sentry: Timed<SentryState> | null;
+  issues: string[];
+  missing: string[];
+}
+
+export interface TireStatus {
+  pressures: Record<Corner, Timed<number> | null>;
+  /** Per corner: true when the car flags a soft / hard warning; null when the signal is absent. */
+  softWarnings: Timed<CornerStates> | null;
+  hardWarnings: Timed<CornerStates> | null;
+}
+
+export interface ClimateStatus {
+  insideTempC: Timed<number> | null;
+  outsideTempC: Timed<number> | null;
+  hvacPower: Timed<HvacPower> | null;
+  acEnabled: Timed<boolean> | null;
+  keeper: Timed<ClimateKeeperMode> | null;
+  cabinOverheatProtection: Timed<CabinOverheatProtection> | null;
+  defrost: Timed<DefrostMode> | null;
+}
+
+export interface BatteryStatus {
+  percent: Timed<number> | null;
+  chargeLimitPercent: Timed<number> | null;
+  /** EstBatteryRange in km. */
+  rangeKm: Timed<number> | null;
+  /** RatedRange in km. */
+  ratedRangeKm: Timed<number> | null;
+  energyRemainingKwh: Timed<number> | null;
+  nominalFullPackKwh: Timed<number> | null;
+  heaterOn: Timed<boolean> | null;
+  moduleTempMinC: Timed<number> | null;
+  moduleTempMaxC: Timed<number> | null;
+}
+
+export interface ChargingStatus {
+  powerKw: Timed<number> | null;
+  kind: ChargeKind | null;
+  minutesToFull: Timed<number> | null;
+  chargerVoltageV: Timed<number> | null;
+  chargeAmps: Timed<number> | null;
+  phases: Timed<number> | null;
+  packVoltageV: Timed<number> | null;
+  packCurrentA: Timed<number> | null;
+  /** FastCharger enum without prefix, e.g. "Supercharger", "Combo". */
+  fastChargerType: Timed<string> | null;
+  /** CableType enum without prefix, e.g. "IEC", "SAE". */
+  cableType: Timed<string> | null;
+}
+
+export interface SoftwareStatus {
+  version: Timed<string> | null;
+  updateAvailable: Timed<boolean> | null;
+  updateVersion: Timed<string> | null;
+  updateInProgress: Timed<boolean> | null;
+  downloadPercent: Timed<number> | null;
+  installPercent: Timed<number> | null;
+  /** Raw timestamp; display through formatTeslaTimestamp (Tesla reports these in Pacific time). */
+  scheduledStart: Timed<string> | null;
+  expectedDurationMinutes: Timed<number> | null;
+}
+
 /**
  * View model for the Live screen. Every field is optional/nullable: a missing signal
  * must render as "—", never crash. All values are metric.
  */
 export interface LiveStatus {
   vin: string;
+  /** VehicleName (nickname), when streamed. */
+  vehicleName: Timed<string> | null;
   /** Prefer Soc, fall back to BatteryLevel. Percent 0..100. */
   batteryPercent: Timed<number> | null;
   chargeLimitPercent: Timed<number> | null;
   rangeKm: Timed<number> | null;
-  /** Raw ChargeState text, e.g. "Idle". */
+  /** Raw ChargeState text, e.g. "ChargeStateIdle". */
   chargeState: Timed<string> | null;
   /** DetailedChargeState without the "DetailedChargeState" prefix, e.g. "Charging". */
   detailedChargeState: Timed<string> | null;
@@ -100,16 +234,38 @@ export interface LiveStatus {
   expectedArrivalPercent: Timed<number> | null;
   /** RouteTrafficMinutesDelay. */
   trafficDelayMinutes: Timed<number> | null;
-  /** Flattened alert names from all alert:* signals. */
+  /** Flattened alert names from legacy alert:* signals (alerts normally come from /alerts). */
   alerts: string[];
-  /** Max updated_at over all signals; drives "il y a 2 min". */
+  /** Max updated_at over all signals; drives "Updated 2 min ago". */
   lastUpdate: IsoUtc | null;
+  security: SecurityStatus;
+  tires: TireStatus;
+  climate: ClimateStatus;
+  battery: BatteryStatus;
+  charging: ChargingStatus;
+  software: SoftwareStatus;
 }
 
 const VALID_GEARS = new Set<string>(['P', 'R', 'N', 'D']);
 const VALID_SENTRY = new Set<string>(['Off', 'Idle', 'Armed', 'Aware', 'Panic', 'Quiet']);
+const VALID_WINDOW = new Set<string>(['Closed', 'PartiallyOpen', 'Opened']);
+const VALID_HVAC_POWER = new Set<string>(['Off', 'On', 'Precondition', 'OverheatProtect']);
+const VALID_KEEPER = new Set<string>(['Off', 'On', 'Dog', 'Party']);
+const VALID_CABIN_OVERHEAT = new Set<string>(['Off', 'On', 'FanOnly']);
+const VALID_DEFROST = new Set<string>(['Off', 'Normal', 'Max', 'AutoDefog']);
+/** Firmware from which DoorState reports PassengerFront / DriverRear in the right places. */
+const DOOR_SWAP_FIXED_FIRMWARE = '2024.44.32';
 /** value_text kept by an ingestor that stores a Tesla `invalid` Value verbatim, e.g. '{"invalid":true}'. */
 const INVALID_TEXT = /^\{\s*"?invalid"?\s*:\s*(true|false)\s*\}$/i;
+
+const DOOR_KEYS: Record<keyof DoorStates, string> = {
+  driverFront: 'DriverFront',
+  driverRear: 'DriverRear',
+  passengerFront: 'PassengerFront',
+  passengerRear: 'PassengerRear',
+  frunk: 'TrunkFront',
+  trunk: 'TrunkRear',
+};
 
 function parseBool(row: LatestSignal | undefined): Timed<boolean> | null {
   if (!row) return null;
@@ -136,6 +292,14 @@ function mapTimed<A, B>(t: Timed<A> | null, fn: (v: A) => B | null): Timed<B> | 
   if (!t) return null;
   const mapped = fn(t.value);
   return mapped === null ? null : { value: mapped, updatedAt: t.updatedAt };
+}
+
+/** Enum signal: "WindowStateClosed" with the given prefix -> "Closed", or null when unknown/invalid. */
+function parseEnum(row: LatestSignal | undefined, prefix: string, allowed: Set<string>): Timed<string> | null {
+  return mapTimed(parseText(row), (v) => {
+    const stripped = stripPrefix(v, prefix);
+    return allowed.has(stripped) ? stripped : null;
+  });
 }
 
 function parseLocation(row: LatestSignal | undefined): Timed<LatLon> | null {
@@ -194,6 +358,109 @@ function stripPrefix(value: string, prefix: string): string {
   return value.startsWith(prefix) ? value.slice(prefix.length) : value;
 }
 
+/** Doors message: every key must be a boolean, otherwise the state is unknown. */
+function parseDoors(row: LatestSignal | undefined, swapPassengerFrontAndDriverRear: boolean): Timed<DoorStates> | null {
+  const text = parseText(row);
+  if (!text) return null;
+  try {
+    const parsed: unknown = JSON.parse(text.value);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const obj = parsed as Record<string, unknown>;
+    const get = (k: string): boolean | null => (typeof obj[k] === 'boolean' ? (obj[k] as boolean) : null);
+    const driverFront = get(DOOR_KEYS.driverFront);
+    let driverRear = get(DOOR_KEYS.driverRear);
+    let passengerFront = get(DOOR_KEYS.passengerFront);
+    const passengerRear = get(DOOR_KEYS.passengerRear);
+    const frunk = get(DOOR_KEYS.frunk);
+    const trunk = get(DOOR_KEYS.trunk);
+    if (
+      driverFront === null ||
+      driverRear === null ||
+      passengerFront === null ||
+      passengerRear === null ||
+      frunk === null ||
+      trunk === null
+    ) {
+      return null;
+    }
+    if (swapPassengerFrontAndDriverRear) {
+      // Before 2024.44.32 Tesla reports these two doors in each other's place.
+      [driverRear, passengerFront] = [passengerFront, driverRear];
+    }
+    return {
+      value: { driverFront, driverRear, passengerFront, passengerRear, frunk, trunk },
+      updatedAt: text.updatedAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** TireLocation message over MQTT: only the true corners are present, e.g. {"front_left":true}. */
+function parseCornerStates(row: LatestSignal | undefined): Timed<CornerStates> | null {
+  const text = parseText(row);
+  if (!text) return null;
+  try {
+    const parsed: unknown = JSON.parse(text.value);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const obj = parsed as Record<string, unknown>;
+    const flag = (k: string) => obj[k] === true;
+    return {
+      value: { fl: flag('front_left'), fr: flag('front_right'), rl: flag('rear_left'), rr: flag('rear_right') },
+      updatedAt: text.updatedAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function parseSecurity(byName: Map<string, LatestSignal>, firmware: Timed<string> | null): SecurityStatus {
+  const locked = parseBool(byName.get(SIGNAL.locked));
+  // Assume a current car when the firmware is unknown; only a known older firmware swaps the doors.
+  const swap = firmware !== null && firmwareAtLeast(firmware.value, DOOR_SWAP_FIXED_FIRMWARE) === false;
+  const doors = parseDoors(byName.get(SIGNAL.doorState), swap);
+  const windows = {
+    fd: parseEnum(byName.get(SIGNAL.fdWindow), 'WindowState', VALID_WINDOW) as Timed<WindowState> | null,
+    fp: parseEnum(byName.get(SIGNAL.fpWindow), 'WindowState', VALID_WINDOW) as Timed<WindowState> | null,
+    rd: parseEnum(byName.get(SIGNAL.rdWindow), 'WindowState', VALID_WINDOW) as Timed<WindowState> | null,
+    rp: parseEnum(byName.get(SIGNAL.rpWindow), 'WindowState', VALID_WINDOW) as Timed<WindowState> | null,
+  };
+  const sentry = parseEnum(byName.get(SIGNAL.sentryMode), 'SentryModeState', VALID_SENTRY) as Timed<SentryState> | null;
+  const chargePortOpen = parseBool(byName.get(SIGNAL.chargePortDoorOpen));
+
+  const missing: string[] = [];
+  const issues: string[] = [];
+  if (locked === null) missing.push('lock state');
+  else if (!locked.value) issues.push('Unlocked');
+  if (doors === null) {
+    missing.push('doors');
+  } else {
+    const d = doors.value;
+    if (d.driverFront) issues.push('Driver door open');
+    if (d.passengerFront) issues.push('Passenger door open');
+    if (d.driverRear) issues.push('Rear left door open');
+    if (d.passengerRear) issues.push('Rear right door open');
+    if (d.frunk) issues.push('Frunk open');
+    if (d.trunk) issues.push('Trunk open');
+  }
+  const windowLabels: Record<keyof typeof windows, string> = {
+    fd: 'Front left window',
+    fp: 'Front passenger window',
+    rd: 'Rear left window',
+    rp: 'Rear right window',
+  };
+  for (const key of Object.keys(windowLabels) as (keyof typeof windowLabels)[]) {
+    const w = windows[key];
+    if (w === null) {
+      missing.push(windowLabels[key].toLowerCase());
+    } else if (w.value !== 'Closed') {
+      issues.push(`${windowLabels[key]} ${w.value === 'Opened' ? 'open' : 'partly open'}`);
+    }
+  }
+  const secure = missing.length > 0 ? null : issues.length === 0;
+  return { secure, locked, doors, windows, chargePortOpen, sentry, issues, missing };
+}
+
 /**
  * Build a LiveStatus from /latest rows. Must be total: unknown signals are ignored,
  * malformed values (bad JSON, non-numeric text) become null.
@@ -218,11 +485,13 @@ export function parseLatest(vin: string, rows: readonly LatestSignal[]): LiveSta
     }
   }
 
+  const vehicleName = parseText(byName.get(SIGNAL.vehicleName));
   const batteryPercent = parseNum(byName.get(SIGNAL.soc)) ?? parseNum(byName.get(SIGNAL.batteryLevel));
   const chargeLimitPercent = parseNum(byName.get(SIGNAL.chargeLimitSoc));
   const rangeKm = mapTimed(parseNum(byName.get(SIGNAL.estBatteryRange)), milesToKm);
+  const ratedRangeKm = mapTimed(parseNum(byName.get(SIGNAL.ratedRange)), milesToKm);
 
-  const chargeState = parseText(byName.get(SIGNAL.chargeState));
+  const chargeState = mapTimed(parseText(byName.get(SIGNAL.chargeState)), (v) => stripPrefix(v, 'ChargeState'));
   const detailedChargeState = mapTimed(parseText(byName.get(SIGNAL.detailedChargeState)), (v) => {
     const stripped = stripPrefix(v, 'DetailedChargeState');
     return stripped === '' ? null : stripped;
@@ -246,21 +515,17 @@ export function parseLatest(vin: string, rows: readonly LatestSignal[]): LiveSta
     chargeKind = fastChargerPresent?.value === true || (dcPower !== null && dcPower.value > 0) ? 'DC' : 'AC';
   }
 
-  const minutesToFull = mapTimed(parseNum(byName.get(SIGNAL.timeToFullCharge)), hoursToMinutes);
+  const minutesToFull =
+    mapTimed(parseNum(byName.get(SIGNAL.timeToFullCharge)), hoursToMinutes) ??
+    mapTimed(parseNum(byName.get(SIGNAL.hoursToChargeTermination)), hoursToMinutes);
   const locked = parseBool(byName.get(SIGNAL.locked));
 
-  const sentry = mapTimed(parseText(byName.get(SIGNAL.sentryMode)), (v) => {
-    const stripped = stripPrefix(v, 'SentryModeState');
-    return VALID_SENTRY.has(stripped) ? (stripped as SentryState) : null;
-  });
+  const sentry = parseEnum(byName.get(SIGNAL.sentryMode), 'SentryModeState', VALID_SENTRY) as Timed<SentryState> | null;
 
   const insideTempC = parseNum(byName.get(SIGNAL.insideTemp));
   const outsideTempC = parseNum(byName.get(SIGNAL.outsideTemp));
 
-  const gear = mapTimed(parseText(byName.get(SIGNAL.gear)), (v) => {
-    const stripped = stripPrefix(v, 'ShiftState');
-    return VALID_GEARS.has(stripped) ? (stripped as Gear) : null;
-  });
+  const gear = parseEnum(byName.get(SIGNAL.gear), 'ShiftState', VALID_GEARS) as Timed<Gear> | null;
 
   const speedKmh = mapTimed(parseNum(byName.get(SIGNAL.vehicleSpeed)), mphToKmh);
   const odometerKm = mapTimed(parseNum(byName.get(SIGNAL.odometer)), milesToKm);
@@ -273,8 +538,71 @@ export function parseLatest(vin: string, rows: readonly LatestSignal[]): LiveSta
   const trafficDelayMinutes = parseNum(byName.get(SIGNAL.routeTrafficMinutesDelay));
   const alerts = parseAlerts(rows);
 
+  const security = parseSecurity(byName, firmware);
+  const tires: TireStatus = {
+    pressures: {
+      fl: parseNum(byName.get(SIGNAL.tpmsPressureFl)),
+      fr: parseNum(byName.get(SIGNAL.tpmsPressureFr)),
+      rl: parseNum(byName.get(SIGNAL.tpmsPressureRl)),
+      rr: parseNum(byName.get(SIGNAL.tpmsPressureRr)),
+    },
+    softWarnings: parseCornerStates(byName.get(SIGNAL.tpmsSoftWarnings)),
+    hardWarnings: parseCornerStates(byName.get(SIGNAL.tpmsHardWarnings)),
+  };
+  const climate: ClimateStatus = {
+    insideTempC,
+    outsideTempC,
+    hvacPower: parseEnum(byName.get(SIGNAL.hvacPower), 'HvacPowerState', VALID_HVAC_POWER) as Timed<HvacPower> | null,
+    acEnabled: parseBool(byName.get(SIGNAL.hvacAcEnabled)),
+    keeper: parseEnum(
+      byName.get(SIGNAL.climateKeeperMode),
+      'ClimateKeeperModeState',
+      VALID_KEEPER,
+    ) as Timed<ClimateKeeperMode> | null,
+    cabinOverheatProtection: parseEnum(
+      byName.get(SIGNAL.cabinOverheatProtection),
+      'CabinOverheatProtectionModeState',
+      VALID_CABIN_OVERHEAT,
+    ) as Timed<CabinOverheatProtection> | null,
+    defrost: parseEnum(byName.get(SIGNAL.defrostMode), 'DefrostModeState', VALID_DEFROST) as Timed<DefrostMode> | null,
+  };
+  const battery: BatteryStatus = {
+    percent: batteryPercent,
+    chargeLimitPercent,
+    rangeKm,
+    ratedRangeKm,
+    energyRemainingKwh: parseNum(byName.get(SIGNAL.energyRemaining)),
+    nominalFullPackKwh: parseNum(byName.get(SIGNAL.nominalFullPackEnergyKwh)),
+    heaterOn: parseBool(byName.get(SIGNAL.batteryHeaterOn)),
+    moduleTempMinC: parseNum(byName.get(SIGNAL.moduleTempMin)),
+    moduleTempMaxC: parseNum(byName.get(SIGNAL.moduleTempMax)),
+  };
+  const charging: ChargingStatus = {
+    powerKw: chargePowerKw,
+    kind: chargeKind,
+    minutesToFull,
+    chargerVoltageV: parseNum(byName.get(SIGNAL.chargerVoltage)),
+    chargeAmps: parseNum(byName.get(SIGNAL.chargeAmps)),
+    phases: parseNum(byName.get(SIGNAL.chargerPhases)),
+    packVoltageV: parseNum(byName.get(SIGNAL.packVoltage)),
+    packCurrentA: parseNum(byName.get(SIGNAL.packCurrent)),
+    fastChargerType: mapTimed(parseText(byName.get(SIGNAL.fastChargerType)), (v) => stripPrefix(v, 'FastCharger')),
+    cableType: mapTimed(parseText(byName.get(SIGNAL.cableType)), (v) => stripPrefix(v, 'CableType')),
+  };
+  const software: SoftwareStatus = {
+    version: firmware,
+    updateAvailable: parseBool(byName.get(SIGNAL.softwareUpdateAvailable)),
+    updateVersion: parseText(byName.get(SIGNAL.softwareUpdateVersion)),
+    updateInProgress: parseBool(byName.get(SIGNAL.softwareUpdateInProgress)),
+    downloadPercent: parseNum(byName.get(SIGNAL.softwareUpdateDownloadPercent)),
+    installPercent: parseNum(byName.get(SIGNAL.softwareUpdateInstallPercent)),
+    scheduledStart: parseText(byName.get(SIGNAL.softwareUpdateScheduledStart)),
+    expectedDurationMinutes: parseNum(byName.get(SIGNAL.softwareUpdateExpectedDurationMinutes)),
+  };
+
   return {
     vin,
+    vehicleName,
     batteryPercent,
     chargeLimitPercent,
     rangeKm,
@@ -300,5 +628,11 @@ export function parseLatest(vin: string, rows: readonly LatestSignal[]): LiveSta
     trafficDelayMinutes,
     alerts,
     lastUpdate,
+    security,
+    tires,
+    climate,
+    battery,
+    charging,
+    software,
   };
 }
