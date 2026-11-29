@@ -1,18 +1,20 @@
 # Vroom
 
-Self-hosted PWA dashboard for Tesla vehicles.
+Self-hosted PWA dashboard for Tesla vehicles only.
 
-Vroom is a private, single-user dashboard for Tesla vehicles (Model 3, Model Y, Model S, Model X, and Cybertruck). It shows live status, a map, trips, charging sessions and simple stats, using the official [Tesla Fleet API](https://developer.tesla.com/docs/fleet-api) and [Fleet Telemetry](https://developer.tesla.com/docs/fleet-api/fleet-telemetry). It does not work with other car brands. A small Node.js server (Hono + `node:sqlite`) authenticates the owner with a passkey (WebAuthn / Face ID) and proxies a fixed set of read-only queries to a local telemetry API.
+Vroom is a private, single-user dashboard for **Tesla vehicles only** (Model 3, Model Y, Model S, Model X, and Cybertruck). It shows live vehicle insights, a map, enriched trips, charging sessions with costs, monthly stats, and battery health, using the official [Tesla Fleet API](https://developer.tesla.com/docs/fleet-api) and [Fleet Telemetry](https://developer.tesla.com/docs/fleet-api/fleet-telemetry). It does not work with other car brands. A small Node.js server (Hono + `node:sqlite`) authenticates the owner with a passkey (WebAuthn / Face ID), stores owner settings locally, and proxies a fixed set of read-only queries to a local telemetry API.
 
 **Vroom is an independent project, not affiliated with or endorsed by Tesla, Inc. Tesla is a trademark of Tesla, Inc.** Each person who deploys it must create and register **their own** Tesla developer application, host their own public key, pair their own virtual key, and **pay their own Fleet API usage**. Tesla’s $10/month personal-use discount may cover light streaming; see Tesla’s current billing docs and set a billing limit.
 
 ## Features
 
-- **Live vehicle status** — battery level and range, charging state, climate, lock and Sentry mode, and the navigation destination while a route is active.
+- **Car home screen & insights** — battery hero with live charging telemetry, active navigation route, and tappable cards with detail sheets for **Security** (lock, doors, trunks, windows, Sentry Mode), **Climate** (temperatures, HVAC, Keep/Dog/Camp mode, defrost, cabin overheat protection), **Tires** (top-down car diagram with 4 corner pressures and low-pressure warnings), **Battery & health**, and **Software & alerts** (firmware updates plus active and recent vehicle alerts).
 - **Dark vector map** — the vehicle’s position on a MapLibre GL map with OpenFreeMap tiles; no API key or account needed.
-- **Trip and charge history** — distance, duration, battery used and navigation destination per trip; energy, AC/DC, peak power and state of charge per charging session.
-- **Simple stats** — battery level over time, distance per day and per week.
-- **Passkey sign-in** — WebAuthn / Face ID, no password, with a long-lived session.
+- **Enriched trip history** — distance, duration, battery used, energy used (`kWh`), efficiency (`Wh/km`), average & max speed, average outside temperature, navigation destination, and an expandable mini-map.
+- **Charging & cost tracking** — classifies sessions as **Home**, **Supercharger**, **DC fast**, or **AC**, shows electrical telemetry (average/peak power, voltage, amps, phases), calculates session costs from your electricity rates, and supports per-session manual cost overrides.
+- **Monthly stats & battery health** — 6-month summaries (distance, efficiency, charging spend, Home vs Supercharger vs DC/AC share), daily battery health trend (`range at 100%` and pack energy), plus SoC, daily/weekly distance, and weekly energy charts.
+- **iOS-first PWA feel** — dark-first visual system with automatic light mode, translucent tab bar, pull-to-refresh, subtle view transitions, and sparing native haptic feedback (with a Settings toggle).
+- **Passkey sign-in & Settings** — WebAuthn / Face ID, no password, long-lived session, and a dedicated Settings screen for electricity rates, Home location/radius, tire pressure threshold, haptics, and backup passkeys.
 - **Self-hosted and single-user** — one small Node.js server you run yourself, plus the companion Fleet Telemetry stack in [`telemetry/`](telemetry/).
 
 ## Screenshots
@@ -67,7 +69,7 @@ echo <CODE> | npm run approve-setup -- -
 
 ## Following a real Tesla
 
-The dashboard talks to a **read-only** HTTP API (`UPSTREAM_URL`, default `http://127.0.0.1:8787`) with the routes `/latest`, `/trips`, `/charges`, `/events`, `/stats` and `/health`. This repository also includes a sanitized **telemetry** stack under [`telemetry/`](telemetry/) (official `tesla/fleet-telemetry`, Mosquitto, a Python ingestor, Caddy templates, and helper scripts).
+The dashboard talks to a **read-only** HTTP API (`UPSTREAM_URL`, default `http://127.0.0.1:8787`) with the routes `/latest`, `/trips`, `/charges`, `/alerts`, `/battery`, `/events`, `/stats` and `/health`. This repository also includes a sanitized **telemetry** stack under [`telemetry/`](telemetry/) (official `tesla/fleet-telemetry`, Mosquitto, a Python ingestor, Caddy templates, and helper scripts).
 
 End-to-end you will need, at minimum:
 
@@ -120,7 +122,8 @@ Architecture and threat model: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Documentation
 
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — design and threat model
+- [docs/DESIGN.md](docs/DESIGN.md) — UI/UX design system, IA, motion and haptics
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — architecture and threat model
 - [docs/DEPLOY.md](docs/DEPLOY.md) — production deploy (Docker, systemd, Caddy)
 - [telemetry/README.md](telemetry/README.md) — Fleet Telemetry stack
 - [CHANGELOG.md](CHANGELOG.md)

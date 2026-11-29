@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-29
+
+### Added
+
+- **Car home screen & detail sheets** — redesigned home view with vehicle nickname, live status pill (`Parked` / `Driving` / `Charging`), battery hero with live AC/DC charging electrical readouts, and tappable grouped-inset cards with iOS-style bottom detail sheets for **Security** ("Car is secure" only when lock, all doors/trunks and all 4 windows are known and closed; Sentry Mode shown separately), **Climate** (inside/outside °C, HVAC state, A/C, Keep/Dog/Camp mode, defrost, cabin overheat protection), **Tires** (top-down car diagram with 4 corner pressures and soft/hard/threshold warnings), **Battery & health** (pack energy, rated range, module temperatures, heater state, daily health trend), and **Software & alerts** (pending/downloading/installing firmware updates + active & recent vehicle alerts, Customer audience first).
+- **Charging costs & classification** — `/charging` (with `/charges` kept as a working alias) classifies sessions into **Home**, **Supercharger**, **DC fast**, and **AC**, displays average & peak power plus electrical telemetry (voltage, amps, phases / pack V & A), calculates session costs from configurable electricity rates, and supports per-session manual cost overrides.
+- **Enriched trips** — trips now record and display energy used (`kWh`), efficiency (`Wh/km`), average and max speed (`km/h`), and average outside temperature (`°C`).
+- **Monthly stats & battery health** — new 6-month monthly summary on Stats (distance, energy used, average `Wh/km`, energy charged, total charging spend, and Home / Supercharger / DC / AC share in kWh and %) alongside a daily battery health chart (`range_at_100_km` and nominal full pack kWh from samples ≥ 50% SoC).
+- **Settings screen (`/settings`)** — reached from the Car header gear button; configure currency (default `EUR`), electricity rates (Home, Supercharger estimate, Other AC/DC), Home coordinates ("Use car location" button + radius, default `150 m`), cold tire low-pressure threshold (default `2.6 bar`), and Haptics toggle (default on), plus passkey management and sign-out.
+- **iOS-first visual system, motion & haptics** — dark-first palette with automatic light mode (`prefers-color-scheme`), SF system typography with tabular numerals, translucent bottom tab bar, View Transitions API navigation, pull-to-refresh on scrollable screens, full `prefers-reduced-motion` support, and sparing haptic feedback using native iOS `<input type="checkbox" switch>` overlays on trusted button taps (with `navigator.vibrate` fallback on Android).
+- **Expanded telemetry & ingestor** — `telemetry/scripts/push_telemetry_config.py` and `telemetry/ingestor/ingestor.py` now support TPMS pressures/warnings, doors/windows/charge port, detailed AC/DC charging fields, pack energy/temperatures, climate controls, software update progress, `VehicleName`, MQTT vehicle `alerts` (`alerts/{name}/current|history` → `GET /alerts`), and daily battery snapshots (`battery_days` → `GET /battery`). All database migrations are additive and idempotent. **Deploy note:** push the updated telemetry config to your vehicle and align any host-local copy of `push_telemetry_config.py` so the new fields start streaming.
+
+### Changed
+
+- Bottom navigation bar tabs are now **Car**, **Map**, **Trips**, **Charging**, and **Stats** (replacing "Status" and "Charges"; `/charges` redirects to `/charging`).
+- Account controls (backup passkey, sign out) moved from Stats into **Settings**.
+- Service worker precache namespace bumped to invalidate older v0.2.0 caches cleanly.
+
+### Fixed
+
+- Consistent **mph → km/h** conversion for `VehicleSpeed` across the ingestor and dashboard (matching Tesla Fleet Telemetry's imperial units).
+- `DoorState` automatically accounts for the swapped `PassengerFront` / `DriverRear` fields on vehicle firmware older than `2024.44.32`.
+- Inactive AC/DC power channels reporting `0 kW` during a charging session no longer dilute `avg_power_kw`.
+
 ## [0.2.0] - 2026-11-29
 
 ### Added
@@ -30,6 +54,7 @@ First public release of Vroom, a self-hosted PWA dashboard for Tesla vehicles on
 - Installable PWA with a same-origin service worker.
 - Self-hosted Node.js API (Hono) that proxies a fixed set of read-only queries to a local Fleet Telemetry stack (official `tesla/fleet-telemetry`, Mosquitto, a Python ingestor, and Caddy), included under `telemetry/`.
 
-[Unreleased]: https://github.com/aureliengrare-glitch/vroom/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/aureliengrare-glitch/vroom/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/aureliengrare-glitch/vroom/releases/tag/v0.3.0
 [0.2.0]: https://github.com/aureliengrare-glitch/vroom/releases/tag/v0.2.0
 [0.1.0]: https://github.com/aureliengrare-glitch/vroom/releases/tag/v0.1.0

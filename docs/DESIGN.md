@@ -8,13 +8,13 @@ Short, opinionated design spec for Vroom's iOS-first PWA experience (Tesla vehic
 
 ### Bottom Tab Bar (5 tabs)
 
-| Tab          | Route       | Legacy / Alias      | Role                                                                      |
-| ------------ | ----------- | ------------------- | ------------------------------------------------------------------------- |
-| **Car**      | `/`         | —                   | Home screen: live vehicle summary and grouped insight cards               |
-| **Map**      | `/map`      | —                   | Full-bleed vector map with live car marker, heading/speed, recenter       |
-| **Trips**    | `/trips`    | —                   | Trip history with speed, energy, Wh/km, outside temp, expandable mini-map |
-| **Charging** | `/charging` | `/charges` (alias)  | Charging history, charger-type badges, power/electrical details & costs   |
-| **Stats**    | `/stats`    | —                   | Monthly KPIs, charging cost & source split, SOC, distance, battery health |
+| Tab          | Route       | Legacy / Alias     | Role                                                                      |
+| ------------ | ----------- | ------------------ | ------------------------------------------------------------------------- |
+| **Car**      | `/`         | —                  | Home screen: live vehicle summary and grouped insight cards               |
+| **Map**      | `/map`      | —                  | Full-bleed vector map with live car marker, heading/speed, recenter       |
+| **Trips**    | `/trips`    | —                  | Trip history with speed, energy, Wh/km, outside temp, expandable mini-map |
+| **Charging** | `/charging` | `/charges` (alias) | Charging history, charger-type badges, power/electrical details & costs   |
+| **Stats**    | `/stats`    | —                  | Monthly KPIs, charging cost & source split, SOC, distance, battery health |
 
 - **Settings (`/settings`)** is reached from a gear button in the **Car** header (iOS pattern), not a 6th tab — keeping the tab bar at the iOS sweet spot of 5 items with generous hit targets. Account controls (backup passkey, sign out) and app version live in Settings (with the app version footer retained on Stats as well).
 - **Backward compatibility**: `/charges` remains registered in both the server SPA fallback and client router, automatically aliasing/redirecting to `/charging` without losing bookmarks or Home Screen deep links. `/login` and `/setup` remain unchanged.
@@ -23,9 +23,9 @@ Short, opinionated design spec for Vroom's iOS-first PWA experience (Tesla vehic
 
 1. **Header**: Vehicle nickname (`VehicleName`, falling back to `Vroom`), live **status pill** (`Parked` / `Driving` / `Charging`), last-updated relative timestamp (+ `Stale` badge if >15 min old), **Refresh** icon button, and **Settings** gear button.
 2. **Battery Hero Card**: Large tabular SoC %, estimated & rated range (km), charge limit progress bar, and live charging telemetry strip when charging (AC/DC badge, power kW, time left, voltage/amps/phases or pack voltage/current).
-3. **Navigation Card** *(shown only when a route is active)*: Destination name/coords, ETA, remaining km, expected SoC on arrival, traffic delay.
-4. **Grouped Insight Cards** *(each tappable to open an iOS-style bottom detail sheet)*:
-   - **Security**: At-a-glance verdict — green `"Car is secure"` *only* when lock state, all 6 doors/trunks, and all 4 windows are known and closed; amber/red issue summary when unlocked or anything is open; neutral `"Status incomplete"` when any required signal is missing (never claims secure without data). **Sentry Mode** is shown separately as its own pill/row. Detail sheet shows every door, trunk/frunk, all 4 windows, charge port door, and Sentry state.
+3. **Navigation Card** _(shown only when a route is active)_: Destination name/coords, ETA, remaining km, expected SoC on arrival, traffic delay.
+4. **Grouped Insight Cards** _(each tappable to open an iOS-style bottom detail sheet)_:
+   - **Security**: At-a-glance verdict — green `"Car is secure"` _only_ when lock state, all 6 doors/trunks, and all 4 windows are known and closed; amber/red issue summary when unlocked or anything is open; neutral `"Status incomplete"` when any required signal is missing (never claims secure without data). **Sentry Mode** is shown separately as its own pill/row. Detail sheet shows every door, trunk/frunk, all 4 windows, charge port door, and Sentry state.
    - **Climate**: Inside & outside °C, HVAC state (`Off` / `On` / `Preconditioning` / `Overheat protect`), active badges (`A/C`, `Dog Mode`, `Camp Mode`, `Keep Climate`, `Defrost`). Detail sheet lists all climate settings including Cabin Overheat Protection.
    - **Tires**: Compact top-down car silhouette SVG with all 4 corner pressures (bar) positioned at FL/FR/RL/RR. Pressures below the user-configured threshold (default `2.6 bar`) or flagged by `TpmsSoftWarnings` / `TpmsHardWarnings` highlight in amber (soft/low) or red (hard). Detail sheet explains active warnings and links directly to Settings to adjust the threshold.
    - **Battery**: Pack energy remaining / nominal full pack (kWh), rated vs estimated range, module min/max temperature (°C), battery heater status. Detail sheet embeds the **Battery Health** daily trend chart (`range_at_100_km` & nominal full pack kWh over time).
@@ -59,19 +59,19 @@ Short, opinionated design spec for Vroom's iOS-first PWA experience (Tesla vehic
 
 Dark mode is the default (`:root`, true-black-inspired canvas `#000000` with `#13151a` elevated grouped-inset cards and subtle `rgba(255, 255, 255, 0.08)` hairlines). Light mode activates automatically via `@media (prefers-color-scheme: light)` (`#f2f2f7` grouped canvas, `#ffffff` cards, `rgba(0, 0, 0, 0.08)` hairlines).
 
-| Token        | Dark       | Light      | Meaning                                           |
-| ------------ | ---------- | ---------- | ------------------------------------------------- |
-| `--bg`       | `#000000`  | `#f2f2f7`  | App canvas                                        |
-| `--surface`  | `#14161b`  | `#ffffff`  | Primary grouped-inset card                        |
-| `--surface-2`| `#1e222a`  | `#eceef2`  | Elevated control / recessed fill                  |
-| `--border`   | `rgba(255,255,255,0.09)` | `rgba(15,23,42,0.09)` | Hairline card & row separator |
-| `--text`     | `#f5f6f8`  | `#111318`  | Primary label                                     |
-| `--muted`    | `#8e95a3`  | `#636a78`  | Secondary label                                   |
-| `--accent`   | `#2ec4b6`  | `#0d9488`  | Brand accent, active tab, primary actions         |
-| `--ok`       | `#30d158`  | `#1f8f43`  | Secure, healthy, active charging, positive status |
-| `--warn`     | `#ff9f0a`  | `#c96b00`  | Soft warning, low tire pressure, stale data       |
-| `--danger`   | `#ff453a`  | `#d70015`  | Hard alert, unlocked/open issue, destructive CTA  |
-| `--info`     | `#0a84ff`  | `#0071e3`  | Informational badge, AC charging, navigation      |
+| Token         | Dark                     | Light                 | Meaning                                           |
+| ------------- | ------------------------ | --------------------- | ------------------------------------------------- |
+| `--bg`        | `#000000`                | `#f2f2f7`             | App canvas                                        |
+| `--surface`   | `#14161b`                | `#ffffff`             | Primary grouped-inset card                        |
+| `--surface-2` | `#1e222a`                | `#eceef2`             | Elevated control / recessed fill                  |
+| `--border`    | `rgba(255,255,255,0.09)` | `rgba(15,23,42,0.09)` | Hairline card & row separator                     |
+| `--text`      | `#f5f6f8`                | `#111318`             | Primary label                                     |
+| `--muted`     | `#8e95a3`                | `#636a78`             | Secondary label                                   |
+| `--accent`    | `#2ec4b6`                | `#0d9488`             | Brand accent, active tab, primary actions         |
+| `--ok`        | `#30d158`                | `#1f8f43`             | Secure, healthy, active charging, positive status |
+| `--warn`      | `#ff9f0a`                | `#c96b00`             | Soft warning, low tire pressure, stale data       |
+| `--danger`    | `#ff453a`                | `#d70015`             | Hard alert, unlocked/open issue, destructive CTA  |
+| `--info`      | `#0a84ff`                | `#0071e3`             | Informational badge, AC charging, navigation      |
 
 ### iOS Safe Areas & Chrome
 
@@ -120,16 +120,16 @@ Dark mode is the default (`:root`, true-black-inspired canvas `#000000` with `#1
 
 Every card and screen has a clear, actionable empty state when telemetry or history is absent:
 
-| Surface                | Empty-state message                                                                 |
-| ---------------------- | ----------------------------------------------------------------------------------- |
-| **Security card**      | `"Status incomplete"` — lists missing signals (e.g. `"Waiting for doors, windows"`) |
-| **Tires card**         | `"No tire data yet — the car sends it after its next drive."`                       |
-| **Climate card**       | `"No climate data yet — readings appear once the car wakes."`                       |
-| **Battery card**       | `"No battery telemetry yet — waiting for the next vehicle report."`                 |
-| **Battery health chart**| `"Not enough history yet — daily snapshots appear after a few days above 50% SoC."` |
-| **Software & alerts**  | `"Up to date"` (no update) / `"No vehicle alerts recorded."`                        |
-| **Charging view**      | `"No charge sessions yet — AC and DC sessions will appear here."`                   |
-| **Charging costs**     | `"Set price"` prompt linking to Settings when a charger class has no configured rate |
-| **Trips view**         | `"No trips yet — trips appear here after your next drive."`                         |
-| **Monthly stats**      | `"No monthly activity yet — drive or charge to build monthly summaries."`           |
-| **Settings (Home)**    | `"Home location not set — AC sessions are grouped as other AC until you set it."`   |
+| Surface                  | Empty-state message                                                                  |
+| ------------------------ | ------------------------------------------------------------------------------------ |
+| **Security card**        | `"Status incomplete"` — lists missing signals (e.g. `"Waiting for doors, windows"`)  |
+| **Tires card**           | `"No tire data yet — the car sends it after its next drive."`                        |
+| **Climate card**         | `"No climate data yet — readings appear once the car wakes."`                        |
+| **Battery card**         | `"No battery telemetry yet — waiting for the next vehicle report."`                  |
+| **Battery health chart** | `"Not enough history yet — daily snapshots appear after a few days above 50% SoC."`  |
+| **Software & alerts**    | `"Up to date"` (no update) / `"No vehicle alerts recorded."`                         |
+| **Charging view**        | `"No charge sessions yet — AC and DC sessions will appear here."`                    |
+| **Charging costs**       | `"Set price"` prompt linking to Settings when a charger class has no configured rate |
+| **Trips view**           | `"No trips yet — trips appear here after your next drive."`                          |
+| **Monthly stats**        | `"No monthly activity yet — drive or charge to build monthly summaries."`            |
+| **Settings (Home)**      | `"Home location not set — AC sessions are grouped as other AC until you set it."`    |
