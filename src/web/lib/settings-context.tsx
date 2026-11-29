@@ -87,6 +87,7 @@ export function SettingsProvider({ authenticated, children }: { authenticated: b
     const res = await apiSaveChargeCost(req);
     setSettings(res.settings);
     setChargeCosts(res.chargeCosts);
+    setHapticsEnabled(res.settings.haptics);
     setLoaded(true);
     setError(null);
   }, []);

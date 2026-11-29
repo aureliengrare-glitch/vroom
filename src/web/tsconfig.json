@@ -10,5 +10,5 @@
     "jsxImportSource": "preact",
     "noEmit": true
   },
-  "include": [".", "../shared", "../../test/web/setup-flow.test.ts"]
+  "include": [".", "../shared", "../../test/web/haptics.test.ts", "../../test/web/setup-flow.test.ts"]
 }
