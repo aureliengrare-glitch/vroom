@@ -119,7 +119,10 @@ export function TabBar({ route }: { route: RoutePath }) {
   return (
     <nav class="tabbar" aria-label="Main navigation">
       {TABS.map((t) => {
-        const active = route === t.path || (t.path === ROUTES.charging && route === ROUTES.charges);
+        const active =
+          route === t.path ||
+          (t.path === ROUTES.charging && route === ROUTES.charges) ||
+          (t.path === ROUTES.trips && (route === ROUTES.parking || route === ROUTES.sentry));
         return (
           <HapticButton
             key={t.path}

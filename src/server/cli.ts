@@ -8,11 +8,13 @@
  *   npm run cli -- list-passkeys
  *   npm run cli -- reset-passkeys --confirm     # deletes ALL passkeys + sessions + pending requests
  */
-import { readFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { parseArgs } from 'node:util';
 import { SetupPairingService } from './auth/setup-pairing.ts';
 import { openAuthDatabase, SqliteAuthStore } from './auth/store.ts';
 import { ConfigError, loadConfig } from './config.ts';
+import { generateVapidKeyPair, validateVapidSubject } from './push/webpush.ts';
 
 const USAGE = `Usage: cli <command> [options]
 
@@ -23,6 +25,9 @@ Commands:
   list-setup-requests       List active setup requests (id prefix, state, created, expires, requester).
   list-passkeys             List registered passkeys (id prefix, label, created, last used).
   reset-passkeys --confirm  Delete every passkey, session, and pending setup request.
+  vapid-generate <FILE>     Generate a P-256 VAPID keypair for Web Push, append it to <FILE>
+                            with mode 600, and print ONLY the public key (never the private key).
+                            Optional: --subject mailto:you@example.com  --force
 
 Never approve a code you did not see on the owner's own screen: anyone can display a
 code on /setup, and approving it lets that browser register the first passkey.
@@ -63,12 +68,63 @@ export function runCli(
   const { positionals, values } = parseArgs({
     args: [...argv],
     allowPositionals: true,
-    options: { confirm: { type: 'boolean', default: false }, help: { type: 'boolean', short: 'h', default: false } },
+    options: {
+      confirm: { type: 'boolean', default: false },
+      force: { type: 'boolean', default: false },
+      subject: { type: 'string' },
+      help: { type: 'boolean', short: 'h', default: false },
+    },
   });
   const command = positionals[0];
   if (values.help || command === undefined) {
     io.stdout(USAGE);
     return command === undefined && !values.help ? 1 : 0;
+  }
+
+  if (command === 'vapid-generate') {
+    const targetPath = positionals[1]?.trim();
+    if (!targetPath) {
+      io.stderr('Missing output file path. Usage: cli vapid-generate <FILE> [--subject mailto:you@example.com]\n');
+      return 1;
+    }
+    const subject = values.subject?.trim();
+    if (subject !== undefined && !validateVapidSubject(subject)) {
+      io.stderr('Invalid --subject: must be mailto:user@domain or an https:// URL.\n');
+      return 1;
+    }
+    let existing = '';
+    if (existsSync(targetPath)) {
+      existing = readFileSync(targetPath, 'utf8');
+      if (!values.force && /^\s*VAPID_PRIVATE_KEY=/m.test(existing)) {
+        io.stderr(`Refusing: ${targetPath} already defines VAPID_PRIVATE_KEY. Pass --force to append a new keypair.\n`);
+        return 2;
+      }
+    } else {
+      mkdirSync(dirname(targetPath), { recursive: true });
+    }
+
+    const { publicKey, privateKey } = generateVapidKeyPair();
+    const lines = [
+      '',
+      '# Web Push VAPID keys (keep VAPID_PRIVATE_KEY secret)',
+      `VAPID_PUBLIC_KEY=${publicKey}`,
+      `VAPID_PRIVATE_KEY=${privateKey}`,
+    ];
+    if (subject) lines.push(`VAPID_SUBJECT=${subject}`);
+    const prefix = existing.length > 0 && !existing.endsWith('\n') ? '\n' : '';
+    writeFileSync(targetPath, `${existing}${prefix}${lines.join('\n')}\n`, { mode: 0o600 });
+    try {
+      chmodSync(targetPath, 0o600);
+    } catch {
+      // Ignore on filesystems that do not support chmod.
+    }
+
+    io.stdout(`VAPID_PUBLIC_KEY=${publicKey}\n`);
+    io.stdout(`Wrote VAPID keys (mode 600) to ${targetPath}. Private key was not printed.\n`);
+    if (!subject) {
+      io.stdout('Also set VAPID_SUBJECT=mailto:you@example.com in your .env file before restarting.\n');
+    }
+    return 0;
   }
 
   const config = loadConfig(env);

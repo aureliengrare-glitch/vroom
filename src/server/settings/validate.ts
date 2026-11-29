@@ -1,3 +1,9 @@
+import {
+  NOTIFICATION_TYPES,
+  type NotificationPrefsPatch,
+  type NotificationType,
+  TIME_HHMM_PATTERN,
+} from '../../shared/notifications.ts';
 import { type ChargeCostRequest, CURRENCY_PATTERN, type SettingsPatch } from '../../shared/settings.ts';
 import { VIN_PATTERN } from '../proxy/routes.ts';
 
@@ -26,6 +32,22 @@ const KEYS = new Set<string>([
   'homeRadiusM',
   'tireLowPressureBar',
   'haptics',
+  'notifications',
+]);
+
+const NOTIFICATION_TYPE_SET = new Set<string>(NOTIFICATION_TYPES);
+const NOTIFICATION_KEYS = new Set<string>([
+  'types',
+  'unlockedAfterMinutes',
+  'notPluggedInTime',
+  'notPluggedInBelowSoc',
+  'lowBatteryPercent',
+  'rainProbabilityPercent',
+  'quietHoursEnabled',
+  'quietHoursStart',
+  'quietHoursEnd',
+  'bypassQuietSentryPanic',
+  'bypassQuietCarUnlocked',
 ]);
 
 function isRecord(body: unknown): body is Record<string, unknown> {
@@ -36,6 +58,83 @@ function optionalNumber(value: unknown, min: number, max: number): number | null
   if (value === null) return null;
   if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) return undefined;
   return value;
+}
+
+function validateNotificationPrefsPatch(
+  raw: unknown,
+): { ok: true; value: NotificationPrefsPatch } | { ok: false; reason: string } {
+  if (!isRecord(raw)) return { ok: false, reason: 'notifications must be a JSON object' };
+  const out: NotificationPrefsPatch = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (!NOTIFICATION_KEYS.has(key)) return { ok: false, reason: `unknown notification setting: ${key}` };
+    switch (key) {
+      case 'types': {
+        if (!isRecord(value)) return { ok: false, reason: 'notifications.types must be an object' };
+        const typesOut: Partial<Record<NotificationType, boolean>> = {};
+        for (const [tKey, tVal] of Object.entries(value)) {
+          if (!NOTIFICATION_TYPE_SET.has(tKey)) {
+            return { ok: false, reason: `unknown notification type: ${tKey}` };
+          }
+          if (typeof tVal !== 'boolean') {
+            return { ok: false, reason: `notifications.types.${tKey} must be a boolean` };
+          }
+          typesOut[tKey as NotificationType] = tVal;
+        }
+        out.types = typesOut;
+        break;
+      }
+      case 'unlockedAfterMinutes': {
+        if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 180) {
+          return { ok: false, reason: 'unlockedAfterMinutes must be an integer in [1, 180]' };
+        }
+        out.unlockedAfterMinutes = value;
+        break;
+      }
+      case 'notPluggedInTime':
+      case 'quietHoursStart':
+      case 'quietHoursEnd': {
+        if (typeof value !== 'string' || !TIME_HHMM_PATTERN.test(value)) {
+          return { ok: false, reason: `${key} must be HH:MM (24-hour)` };
+        }
+        out[key] = value;
+        break;
+      }
+      case 'notPluggedInBelowSoc': {
+        if (value === null) {
+          out.notPluggedInBelowSoc = null;
+        } else if (typeof value !== 'number' || !Number.isInteger(value) || value < 5 || value > 100) {
+          return { ok: false, reason: 'notPluggedInBelowSoc must be null or an integer in [5, 100]' };
+        } else {
+          out.notPluggedInBelowSoc = value;
+        }
+        break;
+      }
+      case 'lowBatteryPercent': {
+        if (typeof value !== 'number' || !Number.isInteger(value) || value < 5 || value > 50) {
+          return { ok: false, reason: 'lowBatteryPercent must be an integer in [5, 50]' };
+        }
+        out.lowBatteryPercent = value;
+        break;
+      }
+      case 'rainProbabilityPercent': {
+        if (typeof value !== 'number' || !Number.isInteger(value) || value < 10 || value > 100) {
+          return { ok: false, reason: 'rainProbabilityPercent must be an integer in [10, 100]' };
+        }
+        out.rainProbabilityPercent = value;
+        break;
+      }
+      case 'quietHoursEnabled':
+      case 'bypassQuietSentryPanic':
+      case 'bypassQuietCarUnlocked': {
+        if (typeof value !== 'boolean') {
+          return { ok: false, reason: `${key} must be a boolean` };
+        }
+        out[key] = value;
+        break;
+      }
+    }
+  }
+  return { ok: true, value: out };
 }
 
 export function validateSettingsPatch(body: unknown): SettingsValidation {
@@ -83,6 +182,12 @@ export function validateSettingsPatch(body: unknown): SettingsValidation {
       case 'haptics': {
         if (typeof value !== 'boolean') return { ok: false, reason: 'haptics must be a boolean' };
         patch.haptics = value;
+        break;
+      }
+      case 'notifications': {
+        const n = validateNotificationPrefsPatch(value);
+        if (!n.ok) return n;
+        patch.notifications = n.value;
         break;
       }
     }

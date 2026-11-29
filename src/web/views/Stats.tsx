@@ -1,11 +1,20 @@
 import { useMemo, useState } from 'preact/hooks';
-import type { BatteryDay, Charge, TelemetryEvent, Trip } from '../../shared/upstream-types.ts';
+import type { BatteryDay, Charge, ParkingSession, TelemetryEvent, Trip } from '../../shared/upstream-types.ts';
 import { apiGet } from '../api.ts';
-import { BarChart, ChargingShareBar, LineChart } from '../components/Charts.tsx';
+import { BarChart, ChargingShareBar, LineChart, ParkingDrainCauseBar } from '../components/Charts.tsx';
 import { HapticButton } from '../components/Haptic.tsx';
 import { PullToRefresh } from '../components/PullToRefresh.tsx';
 import { Card, EmptyState, ErrorState, RefreshButton, Skeleton, StatTile } from '../components/Ui.tsx';
-import { batteryHealthSeries, kmPerDay, kmPerWeek, kwhPerWeek, monthlyStats, socSeries } from '../lib/aggregate.ts';
+import {
+  batteryHealthSeries,
+  hasAnyAssistedDriving,
+  kmPerDay,
+  kmPerWeek,
+  kwhPerWeek,
+  monthlyParkingStats,
+  monthlyStats,
+  socSeries,
+} from '../lib/aggregate.ts';
 import { formatCurrency, formatNumber, MISSING } from '../lib/format.ts';
 import { useSettings } from '../lib/settings-context.tsx';
 import { usePolling } from '../lib/use-polling.ts';
@@ -17,14 +26,16 @@ interface StatsBundle {
   trips: Trip[];
   charges: Charge[];
   batteryDays: BatteryDay[];
+  parking: ParkingSession[];
 }
 
 async function fetchStatsBundle(signal: AbortSignal): Promise<StatsBundle> {
-  const [socRes, tripsRes, chargesRes, batteryRes] = await Promise.all([
+  const [socRes, tripsRes, chargesRes, batteryRes, parkingRes] = await Promise.all([
     apiGet('events', { signal: 'Soc', limit: 1000 }, signal),
     apiGet('trips', { limit: 1000 }, signal),
     apiGet('charges', { limit: 1000 }, signal),
     apiGet('battery', { limit: 365 }, signal).catch(() => ({ vin: '', days: [] })),
+    apiGet('parking', { limit: 1000 }, signal).catch(() => ({ vin: '', sessions: [] })),
   ]);
   let events = socRes.events;
   if (events.length === 0) {
@@ -37,6 +48,7 @@ async function fetchStatsBundle(signal: AbortSignal): Promise<StatsBundle> {
     trips: tripsRes.trips,
     charges: chargesRes.charges,
     batteryDays: batteryRes.days,
+    parking: parkingRes.sessions,
   };
 }
 
@@ -54,8 +66,12 @@ export function StatsView() {
     () => (data ? monthlyStats(data.trips, data.charges, settings, vinOverrides, 6) : []),
     [data, settings, vinOverrides],
   );
+  const parkingMonths = useMemo(() => (data ? monthlyParkingStats(data.parking, 6) : []), [data]);
   const selectedMonth = months[monthIdx] ?? months[0] ?? null;
+  const selectedParking = parkingMonths[monthIdx] ?? parkingMonths[0] ?? null;
   const hasAnyMonthlyActivity = useMemo(() => months.some((m) => m.tripCount > 0 || m.chargeCount > 0), [months]);
+  const showAssisted = useMemo(() => hasAnyAssistedDriving(data?.trips ?? []), [data?.trips]);
+  const hasAnyParking = useMemo(() => (data?.parking.length ?? 0) > 0, [data?.parking]);
 
   const batterySeries = useMemo(() => batteryHealthSeries(data?.batteryDays ?? []), [data?.batteryDays]);
   const socPoints = useMemo(() => (data ? socSeries(data.events) : []), [data]);
@@ -72,7 +88,7 @@ export function StatsView() {
         <header class="view-header">
           <div>
             <h1>Stats</h1>
-            <div class="view-subtitle">Monthly insights, battery health &amp; trends</div>
+            <div class="view-subtitle">Monthly insights, parking drain, battery health &amp; trends</div>
           </div>
           <RefreshButton onClick={refresh} spinning={loading} />
         </header>
@@ -151,6 +167,20 @@ export function StatsView() {
                     />
                   </div>
 
+                  {showAssisted && (
+                    <StatTile
+                      label="Assisted driving"
+                      value={
+                        selectedMonth.assistedKm !== null ? formatNumber(selectedMonth.assistedKm, 'km', 0) : MISSING
+                      }
+                      sub={
+                        selectedMonth.assistedPct !== null
+                          ? `${formatNumber(selectedMonth.assistedPct, '%', 0)} of driven distance`
+                          : 'No assisted data this month'
+                      }
+                    />
+                  )}
+
                   {selectedMonth.chargeCount > 0 && selectedMonth.totalCost === null && (
                     <div class="hint-banner">
                       <span>Add electricity rates to track monthly charging spend.</span>
@@ -167,6 +197,52 @@ export function StatsView() {
                 </div>
               ) : (
                 <EmptyState title="No monthly activity yet" description="Drive or charge to build monthly summaries." />
+              )}
+            </Card>
+
+            {/* Parking Drain Summary */}
+            <Card
+              title={selectedParking ? `Parking drain · ${selectedParking.label}` : 'Parking drain'}
+              right={
+                hasAnyParking ? (
+                  <HapticButton class="link-btn" onClick={() => navigate(ROUTES.parking)}>
+                    Sessions →
+                  </HapticButton>
+                ) : undefined
+              }
+            >
+              {selectedParking && selectedParking.sessionCount > 0 ? (
+                <div class="stack-sm">
+                  <div class="grid-2">
+                    <StatTile
+                      label="Total drain"
+                      value={formatNumber(selectedParking.totalEnergyLostKwh, 'kWh', 1)}
+                      sub={`${formatNumber(selectedParking.totalRangeLostKm, 'km', 0)} · ${selectedParking.sessionCount} session${selectedParking.sessionCount === 1 ? '' : 's'}`}
+                    />
+                    <StatTile
+                      label="Average / day"
+                      value={
+                        selectedParking.avgPctPerDay !== null
+                          ? formatNumber(selectedParking.avgPctPerDay, '%/day', 1)
+                          : MISSING
+                      }
+                      sub={
+                        selectedParking.avgKwhPerDay !== null
+                          ? `${formatNumber(selectedParking.avgKwhPerDay, 'kWh/day', 2)}`
+                          : 'Not enough parked duration'
+                      }
+                    />
+                  </div>
+                  <div class="month-share-section">
+                    <div class="month-share-section__title">Drain by cause</div>
+                    <ParkingDrainCauseBar byCause={selectedParking.byCause} />
+                  </div>
+                </div>
+              ) : (
+                <EmptyState
+                  title="No parking drain recorded"
+                  description="Idle drain between drives and charges appears here once tracked."
+                />
               )}
             </Card>
 

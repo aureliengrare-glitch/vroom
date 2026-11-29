@@ -140,6 +140,31 @@ export const MIGRATIONS: readonly string[] = [
     PRIMARY KEY (vin, charge_id)
   );
   `,
+  // Schema v5 (0.4.0): Web Push subscriptions, rule-engine cursor state, and dedupe/rate-limit log.
+  `
+  CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id           TEXT    PRIMARY KEY,
+    endpoint     TEXT    NOT NULL UNIQUE,
+    p256dh       TEXT    NOT NULL,
+    auth         TEXT    NOT NULL,
+    user_agent   TEXT,
+    created_at   INTEGER NOT NULL,
+    last_used_at INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS notification_state (
+    key          TEXT    PRIMARY KEY,
+    value        TEXT    NOT NULL,
+    updated_at   INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS notification_log (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_key    TEXT    NOT NULL UNIQUE,
+    type         TEXT    NOT NULL,
+    sent_at      INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS notification_log_type_sent ON notification_log (type, sent_at);
+  CREATE INDEX IF NOT EXISTS notification_log_sent ON notification_log (sent_at);
+  `,
 ];
 
 export function openAuthDatabase(dataDir: string): DatabaseSync {

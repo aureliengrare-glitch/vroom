@@ -44,6 +44,16 @@ TRUSTED_PROXIES=172.18.0.0/16
 DATA_DIR=/app/data
 SERVE_STATIC=true
 LOG_LEVEL=info
+
+# Optional: Web Push notifications (VAPID, iOS 16.4+ Home Screen PWA).
+# Leave all three unset to disable push notifications.
+# Generate directly into .env with mode 600 (never prints the private key):
+#   docker compose exec vroom node dist/server/cli.js vapid-generate /app/data/vapid.env --subject mailto:you@example.com
+# VAPID_PUBLIC_KEY=
+# VAPID_PRIVATE_KEY=
+# VAPID_SUBJECT=mailto:you@example.com
+# PUSH_POLL_INTERVAL_MS=60000
+# WEATHER_API_URL=https://api.open-meteo.com/v1/forecast
 ```
 
 > **`TRUSTED_PROXIES`:** any address in this list can set `X-Forwarded-For`, and therefore bypass rate limits and spoof client IPs in logs. `172.16.0.0/12` covers **every** Docker bridge on the host. Do not use it. Read the subnet of Caddy’s compose network:
@@ -156,9 +166,10 @@ Useful commands:
 docker compose exec vroom node dist/server/cli.js list-setup-requests
 docker compose exec vroom node dist/server/cli.js list-passkeys
 docker compose exec vroom node dist/server/cli.js reset-passkeys --confirm
+node dist/server/cli.js vapid-generate .env --subject mailto:you@example.com
 ```
 
-`reset-passkeys --confirm` deletes every passkey, session and pending pairing request, and reopens `/setup`.
+`reset-passkeys --confirm` deletes every passkey, session and pending pairing request, and reopens `/setup`. `vapid-generate <FILE>` generates a P-256 VAPID keypair for Web Push, appends `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` to `<FILE>` with mode `600`, and prints only the public key.
 
 ## 6. Backup and rollback
 

@@ -1,5 +1,16 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { type AppSettings, type ChargeCostOverride, DEFAULT_SETTINGS } from '../../shared/settings.ts';
+import {
+  DEFAULT_NOTIFICATION_PREFS,
+  NOTIFICATION_TYPES,
+  type NotificationPrefs,
+  type NotificationPrefsPatch,
+} from '../../shared/notifications.ts';
+import {
+  type AppSettings,
+  type ChargeCostOverride,
+  DEFAULT_SETTINGS,
+  type SettingsPatch,
+} from '../../shared/settings.ts';
 
 /**
  * Owner settings and per-session manual charge costs, kept in the dashboard's own SQLite file
@@ -9,22 +20,57 @@ import { type AppSettings, type ChargeCostOverride, DEFAULT_SETTINGS } from '../
 export interface SettingsStore {
   get(): AppSettings;
   /** Persists the given keys only (validated by the caller); returns the full settings afterwards. */
-  update(patch: Partial<AppSettings>, now: number): AppSettings;
+  update(patch: SettingsPatch, now: number): AppSettings;
   listChargeCosts(): ChargeCostOverride[];
   /** cost null deletes the override. */
   setChargeCost(vin: string, chargeId: number, cost: number | null, now: number): void;
 }
 
-type SettingValue = string | number | boolean | null;
+type PrimitiveSettingValue = string | number | boolean | null;
 
-/** Only keys of AppSettings may be stored; anything else is dropped on read. */
-function isSettingKey(key: string): key is keyof AppSettings {
-  return Object.hasOwn(DEFAULT_SETTINGS, key);
-}
+const PRIMITIVE_KEYS = new Set<string>([
+  'currency',
+  'homePricePerKwh',
+  'superchargerPricePerKwh',
+  'otherPricePerKwh',
+  'homeLat',
+  'homeLon',
+  'homeRadiusM',
+  'tireLowPressureBar',
+  'haptics',
+]);
 
-function isSettingValue(value: unknown): value is SettingValue {
+function isPrimitiveValue(value: unknown): value is PrimitiveSettingValue {
   const t = typeof value;
   return value === null || t === 'string' || t === 'number' || t === 'boolean';
+}
+
+function mergeNotificationPrefs(base: NotificationPrefs, raw: unknown): NotificationPrefs {
+  const merged: NotificationPrefs = {
+    ...base,
+    types: { ...base.types },
+  };
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return merged;
+  const obj = raw as Record<string, unknown>;
+  if (obj.types && typeof obj.types === 'object' && !Array.isArray(obj.types)) {
+    const tObj = obj.types as Record<string, unknown>;
+    for (const key of NOTIFICATION_TYPES) {
+      if (typeof tObj[key] === 'boolean') merged.types[key] = tObj[key] as boolean;
+    }
+  }
+  if (typeof obj.unlockedAfterMinutes === 'number') merged.unlockedAfterMinutes = obj.unlockedAfterMinutes;
+  if (typeof obj.notPluggedInTime === 'string') merged.notPluggedInTime = obj.notPluggedInTime;
+  if (obj.notPluggedInBelowSoc === null || typeof obj.notPluggedInBelowSoc === 'number') {
+    merged.notPluggedInBelowSoc = obj.notPluggedInBelowSoc;
+  }
+  if (typeof obj.lowBatteryPercent === 'number') merged.lowBatteryPercent = obj.lowBatteryPercent;
+  if (typeof obj.rainProbabilityPercent === 'number') merged.rainProbabilityPercent = obj.rainProbabilityPercent;
+  if (typeof obj.quietHoursEnabled === 'boolean') merged.quietHoursEnabled = obj.quietHoursEnabled;
+  if (typeof obj.quietHoursStart === 'string') merged.quietHoursStart = obj.quietHoursStart;
+  if (typeof obj.quietHoursEnd === 'string') merged.quietHoursEnd = obj.quietHoursEnd;
+  if (typeof obj.bypassQuietSentryPanic === 'boolean') merged.bypassQuietSentryPanic = obj.bypassQuietSentryPanic;
+  if (typeof obj.bypassQuietCarUnlocked === 'boolean') merged.bypassQuietCarUnlocked = obj.bypassQuietCarUnlocked;
+  return merged;
 }
 
 export class SqliteSettingsStore implements SettingsStore {
@@ -35,22 +81,31 @@ export class SqliteSettingsStore implements SettingsStore {
   }
 
   get(): AppSettings {
-    const settings: AppSettings = { ...DEFAULT_SETTINGS };
+    const settings: AppSettings = {
+      ...DEFAULT_SETTINGS,
+      notifications: {
+        ...DEFAULT_NOTIFICATION_PREFS,
+        types: { ...DEFAULT_NOTIFICATION_PREFS.types },
+      },
+    };
     const rows = this.#db.prepare('SELECT key, value FROM settings').all() as { key: string; value: string }[];
     for (const row of rows) {
-      if (!isSettingKey(row.key)) continue;
       let parsed: unknown;
       try {
         parsed = JSON.parse(row.value);
       } catch {
         continue;
       }
-      if (isSettingValue(parsed)) (settings as unknown as Record<string, SettingValue>)[row.key] = parsed;
+      if (row.key === 'notifications') {
+        settings.notifications = mergeNotificationPrefs(settings.notifications, parsed);
+      } else if (PRIMITIVE_KEYS.has(row.key) && isPrimitiveValue(parsed)) {
+        (settings as unknown as Record<string, PrimitiveSettingValue>)[row.key] = parsed;
+      }
     }
     return settings;
   }
 
-  update(patch: Partial<AppSettings>, now: number): AppSettings {
+  update(patch: SettingsPatch, now: number): AppSettings {
     const stmt = this.#db.prepare(
       'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ' +
         'ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at',
@@ -58,8 +113,13 @@ export class SqliteSettingsStore implements SettingsStore {
     this.#db.exec('BEGIN IMMEDIATE');
     try {
       for (const [key, value] of Object.entries(patch)) {
-        if (!isSettingKey(key) || !isSettingValue(value)) continue;
-        stmt.run(key, JSON.stringify(value), now);
+        if (key === 'notifications' && value && typeof value === 'object') {
+          const current = this.get().notifications;
+          const next = mergeNotificationPrefs(current, value as NotificationPrefsPatch);
+          stmt.run('notifications', JSON.stringify(next), now);
+        } else if (PRIMITIVE_KEYS.has(key) && isPrimitiveValue(value)) {
+          stmt.run(key, JSON.stringify(value), now);
+        }
       }
       this.#db.exec('COMMIT');
     } catch (err) {

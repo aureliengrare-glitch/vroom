@@ -15,7 +15,16 @@ Single-user, a single Tesla. A local ingestor (the companion stack in `telemetry
                                                                    └── ./data/auth.sqlite (own auth store)
 ```
 
-Non-goals for v1: multiple users, commands to the car, push notifications, offline data.
+Non-goals: multiple users, commands to the car, offline telemetry caching.
+
+### v0.4.0 additions
+
+- **Zero-dependency Web Push (VAPID + `aes128gcm`)**: `src/server/push/webpush.ts` implements RFC 8292 (ES256 VAPID JWT) and RFC 8291 / RFC 8188 (`aes128gcm` ECDH P-256 + HKDF-SHA256 + AES-128-GCM) directly on Node 24's built-in `node:crypto` and `fetch` (zero additional runtime npm packages). Push endpoints are validated as `https://` on public hosts (SSRF guard).
+- **Local notification rule engine**: `src/server/push/engine.ts` polls the local ingestor read API every `PUSH_POLL_INTERVAL_MS` (default 60 s) only while VAPID is configured and at least one subscription exists; it never calls Tesla and never wakes the car. Supports 8 alert types, quiet hours in `TIME_ZONE`, critical bypasses (Sentry Panic default on), stable persisted dedupe, per-type cooldowns, global hourly cap (12/h), and automatic 404/410 subscription cleanup. Rain checks call Open-Meteo server-side (`src/server/push/weather.ts`) **only** when parked with a window open, using coordinates rounded to 2 decimal places (~1 km) and cached for 15 minutes; no client CSP `connect-src` change is needed.
+- **Auth DB schema v5**: additive tables `push_subscriptions`, `notification_state`, and `notification_log` in `DATA_DIR/auth.sqlite`; notification preferences live under the `notifications` key in `settings`.
+- **Ingestor v0.4.0**: additive tables `parking_sessions` (`GET /parking`) and `sentry_events` (`GET /sentry`), plus additive `trips.assisted_*` columns (`MilesSinceReset` / `SelfDrivingMilesSinceReset`, fields 258–259, HW4 / firmware `2025.44.25.5+`). Both `/api/parking` and `/api/sentry` are proxied behind the existing session guard and query whitelist (`vin`, `limit`).
+- **Push API routes**: `GET`/`POST`/`DELETE /api/push/subscription` and rate-limited `POST /api/push/test` (5 / 5 min), all behind `no-store`, `requireSession`, and `requireJsonMutationFromOrigin` CSRF checks on `POST`/`DELETE`.
+- **Service worker (`shell-v4-*`)**: handles `push` and `notificationclick` with same-origin deep-link validation (falling back to `/` on any non-relative or cross-origin URL) while keeping `/api/*`, `/auth/*`, and `/healthz` strictly pass-through.
 
 ## 2. Decisions at a glance
 

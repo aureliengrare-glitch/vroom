@@ -8,6 +8,8 @@ export const SPA_ROUTES = [
   '/',
   '/map',
   '/trips',
+  '/parking',
+  '/sentry',
   '/charges',
   '/charging',
   '/stats',

@@ -21,6 +21,11 @@ import type {
   EventsResponse,
   LatestResponse,
   LatestSignal,
+  ParkingCause,
+  ParkingResponse,
+  ParkingSession,
+  SentryEvent,
+  SentryResponse,
   TelemetryEvent,
   Trip,
   TripsResponse,
@@ -186,6 +191,9 @@ function buildTrips(deltaMs: number): Trip[] {
     const endOdo = Math.round(odo * 10) / 10;
     const startOdo = Math.round((odo - dist) * 10) / 10;
     odo = startOdo;
+    const assistedRatio = isWeekendTrip ? 0.78 - (i % 3) * 0.05 : 0.56 + (i % 4) * 0.06;
+    const assistedKm = Math.round(dist * assistedRatio * 10) / 10;
+    const assistedPct = Math.round((assistedKm / dist) * 1000) / 10;
     extra.push({
       id: 1000 - i,
       started_at: new Date(startMs).toISOString(),
@@ -207,6 +215,9 @@ function buildTrips(deltaMs: number): Trip[] {
       dest_name: isWeekendTrip ? 'Sierra de Guadarrama' : i % 2 === 0 ? 'Work' : 'Home',
       dest_lat: isWeekendTrip ? 40.631 : 40.4388,
       dest_lon: isWeekendTrip ? -3.998 : -3.677,
+      assisted_km: assistedKm,
+      assisted_pct: assistedPct,
+      assisted_reset_detected: 0,
       status: 'closed',
     });
   }
@@ -264,6 +275,268 @@ function buildCharges(deltaMs: number): Charge[] {
   return [...base, ...extra];
 }
 
+/**
+ * Deterministic mock parking sessions (including recent featured sessions + 6-month history)
+ * with generic central Madrid coordinates so Parking drain & Stats breakdowns are fully populated.
+ */
+function buildParking(now: number): ParkingSession[] {
+  const hourMs = 3_600_000;
+  const dayMs = 86_400_000;
+
+  const recent: ParkingSession[] = [
+    {
+      id: 501,
+      started_at: new Date(now - 6.5 * hourMs).toISOString(),
+      ended_at: null,
+      lat: 40.415,
+      lon: -3.71,
+      place_name: 'Centro',
+      start_soc: 79.7,
+      end_soc: 77.6,
+      start_energy_kwh: 53.9,
+      end_energy_kwh: 52.3,
+      energy_lost_kwh: 1.6,
+      start_rated_range_km: 413.5,
+      end_rated_range_km: 402.5,
+      range_lost_km: 11.0,
+      duration_s: Math.round(6.5 * 3600),
+      drain_pct_per_day: 7.8,
+      sentry_minutes: 390,
+      hvac_minutes: 0,
+      overheat_protect_active: false,
+      low_confidence: false,
+      likely_cause: 'sentry',
+      status: 'open',
+      sentry_events_count: 2,
+    },
+    {
+      id: 500,
+      started_at: new Date(now - 1.2 * dayMs).toISOString(),
+      ended_at: new Date(now - 1.2 * dayMs + 8.4 * hourMs).toISOString(),
+      lat: 40.4388,
+      lon: -3.677,
+      place_name: 'Work',
+      start_soc: 84.1,
+      end_soc: 80.6,
+      start_energy_kwh: 62.6,
+      end_energy_kwh: 60.0,
+      energy_lost_kwh: 2.6,
+      start_rated_range_km: 432.4,
+      end_rated_range_km: 414.5,
+      range_lost_km: 17.9,
+      duration_s: Math.round(8.4 * 3600),
+      drain_pct_per_day: 10.0,
+      sentry_minutes: 504,
+      hvac_minutes: 12,
+      overheat_protect_active: false,
+      low_confidence: false,
+      likely_cause: 'sentry',
+      status: 'closed',
+      sentry_events_count: 3,
+    },
+    {
+      id: 499,
+      started_at: new Date(now - 2.6 * dayMs).toISOString(),
+      ended_at: new Date(now - 2.6 * dayMs + 4.2 * hourMs).toISOString(),
+      lat: 40.4295,
+      lon: -3.6838,
+      place_name: 'Salamanca',
+      start_soc: 69.4,
+      end_soc: 66.2,
+      start_energy_kwh: 51.8,
+      end_energy_kwh: 49.4,
+      energy_lost_kwh: 2.4,
+      start_rated_range_km: 357.5,
+      end_rated_range_km: 341.0,
+      range_lost_km: 16.5,
+      duration_s: Math.round(4.2 * 3600),
+      drain_pct_per_day: 18.3,
+      sentry_minutes: 60,
+      hvac_minutes: 55,
+      overheat_protect_active: false,
+      low_confidence: false,
+      likely_cause: 'climate',
+      status: 'closed',
+      sentry_events_count: 1,
+    },
+    {
+      id: 498,
+      started_at: new Date(now - 4.1 * dayMs).toISOString(),
+      ended_at: new Date(now - 4.1 * dayMs + 5.0 * hourMs).toISOString(),
+      lat: 40.4153,
+      lon: -3.6844,
+      place_name: 'Retiro',
+      start_soc: 74.0,
+      end_soc: 72.1,
+      start_energy_kwh: 55.2,
+      end_energy_kwh: 53.8,
+      energy_lost_kwh: 1.4,
+      start_rated_range_km: 381.0,
+      end_rated_range_km: 371.4,
+      range_lost_km: 9.6,
+      duration_s: Math.round(5.0 * 3600),
+      drain_pct_per_day: 9.1,
+      sentry_minutes: 0,
+      hvac_minutes: 34,
+      overheat_protect_active: true,
+      low_confidence: false,
+      likely_cause: 'overheat_protection',
+      status: 'closed',
+      sentry_events_count: 0,
+    },
+    {
+      id: 497,
+      started_at: new Date(now - 6.0 * dayMs).toISOString(),
+      ended_at: new Date(now - 6.0 * dayMs + 18.5 * hourMs).toISOString(),
+      lat: 40.415,
+      lon: -3.71,
+      place_name: 'Home',
+      start_soc: 80.0,
+      end_soc: 79.4,
+      start_energy_kwh: 59.55,
+      end_energy_kwh: 59.1,
+      energy_lost_kwh: 0.45,
+      start_rated_range_km: 412.0,
+      end_rated_range_km: 408.9,
+      range_lost_km: 3.1,
+      duration_s: Math.round(18.5 * 3600),
+      drain_pct_per_day: 0.8,
+      sentry_minutes: 0,
+      hvac_minutes: 0,
+      overheat_protect_active: false,
+      low_confidence: true,
+      likely_cause: 'standby',
+      status: 'closed',
+      sentry_events_count: 0,
+    },
+  ];
+
+  const causes: ParkingCause[] = ['sentry', 'standby', 'climate', 'sentry', 'overheat_protection', 'standby'];
+  const places: { name: string; lat: number; lon: number }[] = [
+    { name: 'Work', lat: 40.4388, lon: -3.677 },
+    { name: 'Home', lat: 40.415, lon: -3.71 },
+    { name: 'Salamanca', lat: 40.4295, lon: -3.6838 },
+    { name: 'Chamartin', lat: 40.4722, lon: -3.6825 },
+  ];
+
+  const history: ParkingSession[] = [];
+  for (let i = 1; i <= 45; i++) {
+    const startMs = now - (8 + i * 3.5) * dayMs;
+    const cause = causes[i % causes.length] ?? 'standby';
+    const place = places[i % places.length] ?? { name: 'Work', lat: 40.4388, lon: -3.677 };
+    const hours = cause === 'standby' ? 14 + (i % 10) : cause === 'sentry' ? 6 + (i % 5) : 3 + (i % 4);
+    const durS = Math.round(hours * 3600);
+    const kwh =
+      cause === 'sentry'
+        ? Math.round(hours * 0.27 * 10) / 10
+        : cause === 'climate'
+          ? Math.round((1.2 + (i % 3) * 0.6) * 10) / 10
+          : cause === 'overheat_protection'
+            ? Math.round((0.9 + (i % 3) * 0.4) * 10) / 10
+            : Math.round((0.25 + (i % 3) * 0.15) * 10) / 10;
+    const socDrop = Math.round((kwh / 75) * 1000) / 10;
+    const startSoc = 78;
+    const endSoc = Math.round((startSoc - socDrop) * 10) / 10;
+    const rangeLost = Math.round(kwh * 6.85 * 10) / 10;
+    const rate = Math.round((socDrop / (hours / 24)) * 10) / 10;
+    history.push({
+      id: 497 - i,
+      started_at: new Date(startMs).toISOString(),
+      ended_at: new Date(startMs + durS * 1000).toISOString(),
+      lat: place.lat,
+      lon: place.lon,
+      place_name: place.name,
+      start_soc: startSoc,
+      end_soc: endSoc,
+      start_energy_kwh: 58.1,
+      end_energy_kwh: Math.round((58.1 - kwh) * 10) / 10,
+      energy_lost_kwh: kwh,
+      start_rated_range_km: 400.0,
+      end_rated_range_km: Math.round((400.0 - rangeLost) * 10) / 10,
+      range_lost_km: rangeLost,
+      duration_s: durS,
+      drain_pct_per_day: rate,
+      sentry_minutes: cause === 'sentry' ? Math.round(hours * 60) : 0,
+      hvac_minutes: cause === 'climate' ? 35 : cause === 'overheat_protection' ? 24 : 0,
+      overheat_protect_active: cause === 'overheat_protection',
+      low_confidence: cause === 'standby' && i % 2 === 0,
+      likely_cause: cause,
+      status: 'closed',
+      sentry_events_count: cause === 'sentry' && i % 3 === 0 ? 1 : 0,
+    });
+  }
+  return [...recent, ...history];
+}
+
+/** Deterministic mock Sentry Aware / Panic events linked to recent parking sessions. */
+function buildSentry(now: number): SentryEvent[] {
+  const minMs = 60_000;
+  const hourMs = 3_600_000;
+  const dayMs = 86_400_000;
+  return [
+    {
+      id: 906,
+      ts: new Date(now - 38 * minMs).toISOString(),
+      kind: 'panic',
+      prev_state: 'Aware',
+      state: 'Panic',
+      lat: 40.415,
+      lon: -3.71,
+      parking_session_id: 501,
+    },
+    {
+      id: 905,
+      ts: new Date(now - 2.4 * hourMs).toISOString(),
+      kind: 'aware',
+      prev_state: 'Armed',
+      state: 'Aware',
+      lat: 40.415,
+      lon: -3.71,
+      parking_session_id: 501,
+    },
+    {
+      id: 904,
+      ts: new Date(now - 1.05 * dayMs).toISOString(),
+      kind: 'aware',
+      prev_state: 'Armed',
+      state: 'Aware',
+      lat: 40.4388,
+      lon: -3.677,
+      parking_session_id: 500,
+    },
+    {
+      id: 903,
+      ts: new Date(now - 1.12 * dayMs).toISOString(),
+      kind: 'aware',
+      prev_state: 'Armed',
+      state: 'Aware',
+      lat: 40.4388,
+      lon: -3.677,
+      parking_session_id: 500,
+    },
+    {
+      id: 902,
+      ts: new Date(now - 1.18 * dayMs).toISOString(),
+      kind: 'panic',
+      prev_state: 'Aware',
+      state: 'Panic',
+      lat: 40.4388,
+      lon: -3.677,
+      parking_session_id: 500,
+    },
+    {
+      id: 901,
+      ts: new Date(now - 2.55 * dayMs).toISOString(),
+      kind: 'aware',
+      prev_state: 'Armed',
+      state: 'Aware',
+      lat: 40.4295,
+      lon: -3.6838,
+      parking_session_id: 499,
+    },
+  ];
+}
+
 export function createMockUpstream(options: { empty?: boolean; scenario?: MockScenario } = {}): Server {
   const scenario: MockScenario = options.scenario ?? 'parked';
   return createServer((req, res) => {
@@ -305,6 +578,20 @@ export function createMockUpstream(options: { empty?: boolean; scenario?: MockSc
         const body: BatteryResponse = {
           vin: VIN,
           days: options.empty ? [] : generateBatteryDays(limit, now),
+        };
+        return send(200, body);
+      }
+      case '/parking': {
+        const body: ParkingResponse = {
+          vin: VIN,
+          sessions: options.empty ? [] : buildParking(now).slice(0, limit),
+        };
+        return send(200, body);
+      }
+      case '/sentry': {
+        const body: SentryResponse = {
+          vin: VIN,
+          events: options.empty ? [] : buildSentry(now).slice(0, limit),
         };
         return send(200, body);
       }

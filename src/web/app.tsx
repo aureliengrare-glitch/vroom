@@ -52,6 +52,18 @@ export function App() {
     });
   }, []);
 
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const onSwMessage = (ev: MessageEvent) => {
+      const msg = ev.data as { type?: unknown; url?: unknown } | null;
+      if (msg?.type === 'vroom:navigate' && typeof msg.url === 'string' && msg.url.startsWith('/')) {
+        navigate(msg.url);
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', onSwMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', onSwMessage);
+  }, []);
+
   const handleAuthSuccess = useCallback(async () => {
     await loadAuth();
     navigate(ROUTES.car, true);
@@ -113,6 +125,7 @@ export function App() {
   const isMap = route === ROUTES.map;
   const isSettings = route === ROUTES.settings;
   const isCharging = route === ROUTES.charging || route === ROUTES.charges;
+  const isActivity = route === ROUTES.trips || route === ROUTES.parking || route === ROUTES.sentry;
 
   return (
     <SettingsProvider authenticated={auth.authenticated}>
@@ -121,7 +134,7 @@ export function App() {
         <main class={isMap ? 'content content--map' : isSettings ? 'content content--settings' : 'content'}>
           {route === ROUTES.car && <LiveView appName={auth.appName} />}
           {route === ROUTES.map && <MapView />}
-          {route === ROUTES.trips && <TripsView />}
+          {isActivity && <TripsView route={route} />}
           {isCharging && <ChargesView />}
           {route === ROUTES.stats && <StatsView />}
           {isSettings && <SettingsView authStatus={auth} onLogout={handleLogout} />}

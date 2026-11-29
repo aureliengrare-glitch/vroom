@@ -1,4 +1,4 @@
-# Vroom v0.3.0 — UI & UX Design
+# Vroom v0.4.0 — UI & UX Design
 
 Short, opinionated design spec for Vroom's iOS-first PWA experience (Tesla vehicles only). Designed primarily for an installed iPhone Home Screen PWA (portrait, one-handed thumb reach, `en-GB` / EU metric defaults), with clean scaling to desktop viewports.
 
@@ -8,15 +8,16 @@ Short, opinionated design spec for Vroom's iOS-first PWA experience (Tesla vehic
 
 ### Bottom Tab Bar (5 tabs)
 
-| Tab          | Route       | Legacy / Alias     | Role                                                                      |
-| ------------ | ----------- | ------------------ | ------------------------------------------------------------------------- |
-| **Car**      | `/`         | —                  | Home screen: live vehicle summary and grouped insight cards               |
-| **Map**      | `/map`      | —                  | Full-bleed vector map with live car marker, heading/speed, recenter       |
-| **Trips**    | `/trips`    | —                  | Trip history with speed, energy, Wh/km, outside temp, expandable mini-map |
-| **Charging** | `/charging` | `/charges` (alias) | Charging history, charger-type badges, power/electrical details & costs   |
-| **Stats**    | `/stats`    | —                  | Monthly KPIs, charging cost & source split, SOC, distance, battery health |
+| Tab          | Route       | Legacy / Sub-routes          | Role                                                                                             |
+| ------------ | ----------- | ---------------------------- | ------------------------------------------------------------------------------------------------ |
+| **Car**      | `/`         | `/?sheet=security\|tires\|…` | Home screen: live vehicle summary and grouped insight cards                                      |
+| **Map**      | `/map`      | `/map?sentry=<id>`           | Full-bleed vector map with live car marker, toggleable Sentry event pins, recenter               |
+| **Trips**    | `/trips`    | `/parking`, `/sentry`        | Activity history segmented into **Drives** (with assisted km), **Parking** drain, **Sentry** log |
+| **Charging** | `/charging` | `/charges` (alias)           | Charging history, charger-type badges, power/electrical details & costs                          |
+| **Stats**    | `/stats`    | —                            | Monthly KPIs (incl. assisted km when present), parking drain breakdown, battery health           |
 
-- **Settings (`/settings`)** is reached from a gear button in the **Car** header (iOS pattern), not a 6th tab — keeping the tab bar at the iOS sweet spot of 5 items with generous hit targets. Account controls (backup passkey, sign out) and app version live in Settings (with the app version footer retained on Stats as well).
+- **Why Parking & Sentry live under the Trips tab**: Keeping the bottom bar at 5 tabs preserves iOS HIG thumb targets and visual balance. Drives, parked intervals between drives/charges, and Sentry triggers while parked are all chronological vehicle activity. A top iOS `SegmentedControl` (**Drives** | **Parking** | **Sentry**) mirrors Charging's filter bar, while dedicated SPA routes (`/parking`, `/sentry`, `/sentry?event=<id>`, `/sentry?parking=<id>`) make push notification deep links direct and bookmarkable while keeping the Trips tab highlighted.
+- **Settings (`/settings`)** is reached from a gear button in the **Car** header (iOS pattern), not a 6th tab. Includes the **Notifications** group (`/settings#notifications`), charging prices, Home location, tire threshold, Haptics toggle, and account controls (backup passkey, sign out).
 - **Backward compatibility**: `/charges` remains registered in both the server SPA fallback and client router, automatically aliasing/redirecting to `/charging` without losing bookmarks or Home Screen deep links. `/login` and `/setup` remain unchanged.
 
 ### Car Screen (Home)
@@ -122,16 +123,20 @@ Dark mode is the default (`:root`, true-black-inspired canvas `#000000` with `#1
 
 Every card and screen has a clear, actionable empty state when telemetry or history is absent:
 
-| Surface                  | Empty-state message                                                                  |
-| ------------------------ | ------------------------------------------------------------------------------------ |
-| **Security card**        | `"Status incomplete"` — lists missing signals (e.g. `"Waiting for doors, windows"`)  |
-| **Tires card**           | `"No tire data yet — the car sends it after its next drive."`                        |
-| **Climate card**         | `"No climate data yet — readings appear once the car wakes."`                        |
-| **Battery card**         | `"No battery telemetry yet — waiting for the next vehicle report."`                  |
-| **Battery health chart** | `"Not enough history yet — daily snapshots appear after a few days above 50% SoC."`  |
-| **Software & alerts**    | `"Up to date"` (no update) / `"No vehicle alerts recorded."`                         |
-| **Charging view**        | `"No charge sessions yet — AC and DC sessions will appear here."`                    |
-| **Charging costs**       | `"Set price"` prompt linking to Settings when a charger class has no configured rate |
-| **Trips view**           | `"No trips yet — trips appear here after your next drive."`                          |
-| **Monthly stats**        | `"No monthly activity yet — drive or charge to build monthly summaries."`            |
-| **Settings (Home)**      | `"Home location not set — AC sessions are grouped as other AC until you set it."`    |
+| Surface                  | Empty-state message                                                                                                                                    |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Security card**        | `"Status incomplete"` — lists missing signals (e.g. `"Waiting for doors, windows"`)                                                                    |
+| **Tires card**           | `"No tire data yet — the car sends it after its next drive."`                                                                                          |
+| **Climate card**         | `"No climate data yet — readings appear once the car wakes."`                                                                                          |
+| **Battery card**         | `"No battery telemetry yet — waiting for the next vehicle report."`                                                                                    |
+| **Battery health chart** | `"Not enough history yet — daily snapshots appear after a few days above 50% SoC."`                                                                    |
+| **Software & alerts**    | `"Up to date"` (no update) / `"No vehicle alerts recorded."`                                                                                           |
+| **Charging view**        | `"No charge sessions yet — AC and DC sessions will appear here."`                                                                                      |
+| **Charging costs**       | `"Set price"` prompt linking to Settings when a charger class has no configured rate                                                                   |
+| **Trips view**           | `"No trips yet — trips appear here after your next drive."`                                                                                            |
+| **Parking drain**        | `"No parking sessions yet — idle drain sessions appear here between drives and charges."`                                                              |
+| **Sentry event log**     | `"No Sentry events yet — Sentry Aware and Panic events will appear here with time and location."`                                                      |
+| **Assisted driving**     | Hidden entirely (no empty zeros) when the vehicle has never streamed `SelfDrivingMilesSinceReset`                                                      |
+| **Notifications**        | Explicit status badge: `"Not configured"` (VAPID unset), `"Install to Home Screen"` (iOS Safari without `PushManager`), `"Blocked"`, or `"Subscribed"` |
+| **Monthly stats**        | `"No monthly activity yet — drive or charge to build monthly summaries."`                                                                              |
+| **Settings (Home)**      | `"Home location not set — AC sessions are grouped as other AC until you set it."`                                                                      |

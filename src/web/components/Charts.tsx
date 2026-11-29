@@ -1,6 +1,14 @@
 import { useId } from 'preact/hooks';
 import { CHARGER_CLASS_LABEL, CHARGER_CLASSES, type ChargerClass } from '../../shared/charging.ts';
-import type { BucketPoint, MonthlySourceShare, TimeSeriesPoint } from '../lib/aggregate.ts';
+import type { ParkingCause } from '../../shared/upstream-types.ts';
+import {
+  type BucketPoint,
+  type MonthlySourceShare,
+  PARKING_CAUSE_LABEL,
+  PARKING_CAUSES,
+  type ParkingCauseShare,
+  type TimeSeriesPoint,
+} from '../lib/aggregate.ts';
 import { formatDate, formatNumber } from '../lib/format.ts';
 
 export function LineChart({
@@ -206,6 +214,51 @@ export function ChargingShareBar({ shares }: { shares: Record<ChargerClass, Mont
             </span>
           </div>
         ))}
+      </div>
+    </div>
+  );
+}
+
+const PARKING_CAUSE_COLORS: Record<ParkingCause, string> = {
+  sentry: 'var(--warn)',
+  climate: 'var(--info)',
+  overheat_protection: 'var(--danger)',
+  standby: 'var(--muted)',
+};
+
+export function ParkingDrainCauseBar({ byCause }: { byCause: Record<ParkingCause, ParkingCauseShare> }) {
+  const active = PARKING_CAUSES.map((c) => byCause[c]).filter((s) => s.kwh > 0 || s.sessions > 0);
+  const totalKwh = active.reduce((sum, s) => sum + s.kwh, 0);
+  if (active.length === 0 || totalKwh <= 0) {
+    return <p class="chart-empty">No measured parking drain this month</p>;
+  }
+
+  return (
+    <div class="share">
+      <div class="share__bar" role="img" aria-label="Parking drain share by cause">
+        {active
+          .filter((s) => s.kwh > 0)
+          .map((s) => (
+            <div
+              key={s.cause}
+              class="share__seg"
+              style={{ width: `${(s.kwh / totalKwh) * 100}%`, backgroundColor: PARKING_CAUSE_COLORS[s.cause] }}
+              title={`${PARKING_CAUSE_LABEL[s.cause]}: ${formatNumber(s.kwh, 'kWh', 1)} (${s.pct}%)`}
+            />
+          ))}
+      </div>
+      <div class="share__legend">
+        {active
+          .filter((s) => s.kwh > 0)
+          .map((s) => (
+            <div key={s.cause} class="share__item">
+              <span class="share__dot" style={{ backgroundColor: PARKING_CAUSE_COLORS[s.cause] }} aria-hidden="true" />
+              <span class="share__name">{PARKING_CAUSE_LABEL[s.cause]}</span>
+              <span class="share__val num">
+                {formatNumber(s.kwh, 'kWh', 1)} · {s.pct}%
+              </span>
+            </div>
+          ))}
       </div>
     </div>
   );

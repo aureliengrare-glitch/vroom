@@ -1,8 +1,11 @@
 /**
  * Owner settings kept in the dashboard's own database (not the ingestor): charging prices and
- * currency, the home location used to classify AC sessions, the tire low-pressure threshold and
- * the haptics toggle. Shared so the server validates and stores the same shape the UI edits.
+ * currency, the home location used to classify AC sessions, the tire low-pressure threshold,
+ * the haptics toggle, and smart notification preferences. Shared so the server validates and
+ * stores the same shape the UI edits.
  */
+
+import { DEFAULT_NOTIFICATION_PREFS, type NotificationPrefs, type NotificationPrefsPatch } from './notifications.ts';
 
 export interface AppSettings {
   /** ISO 4217 code shown after amounts, e.g. "EUR". */
@@ -22,9 +25,13 @@ export interface AppSettings {
   tireLowPressureBar: number;
   /** Haptic feedback (iOS switch tick / Android vibrate). Default on. */
   haptics: boolean;
+  /** Smart push notification preferences, thresholds, and quiet hours. */
+  notifications: NotificationPrefs;
 }
 
-export type SettingsPatch = Partial<AppSettings>;
+export type SettingsPatch = Partial<Omit<AppSettings, 'notifications'>> & {
+  notifications?: NotificationPrefsPatch;
+};
 
 export const CURRENCY_PATTERN = /^[A-Z]{3}$/;
 export const DEFAULT_HOME_RADIUS_M = 150;
@@ -40,6 +47,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   homeRadiusM: DEFAULT_HOME_RADIUS_M,
   tireLowPressureBar: DEFAULT_TIRE_LOW_PRESSURE_BAR,
   haptics: true,
+  notifications: DEFAULT_NOTIFICATION_PREFS,
 };
 
 /** Manual cost entered for one charging session (overrides the computed price x kWh). */

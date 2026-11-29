@@ -8,13 +8,17 @@ Vroom is a private, single-user dashboard for **Tesla vehicles only** (Model 3, 
 
 ## Features
 
-- **Car home screen & detail sheets** — vehicle nickname, live status pill, battery hero with live AC/DC charging telemetry, active navigation route, and tappable cards that open iOS-style bottom detail sheets for **Security** (lock, doors, trunks, windows, Sentry Mode), **Climate** (temperatures, HVAC, Keep/Dog/Camp mode, defrost, cabin overheat protection), **Tires** (top-down car diagram with 4 corner pressures and low-pressure warnings), **Battery & health**, and **Software & alerts** (firmware updates plus active and recent vehicle alerts).
-- **Dark vector map** — the vehicle’s live position, heading, and speed on a MapLibre GL map with OpenFreeMap tiles; no API key or account needed.
-- **Enriched trip history** — distance, duration, battery used, energy used (`kWh`), efficiency (`Wh/km`), average & max speed, average outside temperature, navigation destination, and an expandable mini-map.
+- **Car home screen & detail sheets** — vehicle nickname, live status pill, battery hero with live AC/DC charging telemetry, active navigation route, and tappable cards that open iOS-style bottom detail sheets for **Security** (lock, doors, trunks, windows, Sentry Mode, and shortcut to the Sentry log), **Climate** (temperatures, HVAC, Keep/Dog/Camp mode, defrost, cabin overheat protection), **Tires** (top-down car diagram with 4 corner pressures and low-pressure warnings), **Battery & health**, and **Software & alerts** (firmware updates plus active and recent vehicle alerts).
+- **Smart Web Push notifications (iOS 16.4+ PWA)** — zero-dependency VAPID (`aes128gcm`) push alerts evaluated locally every ~60 s (never calls Tesla, never wakes the car): car left unlocked, not plugged in at home in the evening, charging finished or interrupted, low tire pressure, windows open with Open-Meteo rain forecast (~1 km rounded coordinates), low battery, Sentry Aware/Panic, and new customer-audience vehicle alerts — with per-type toggles, quiet hours, critical bypasses, dedupe, rate limits, and notification tap deep linking.
+- **Dark vector map with Sentry pins** — the vehicle’s live position, heading, and speed on a MapLibre GL map with OpenFreeMap tiles (no API key or account needed), plus toggleable Sentry Aware/Panic event markers.
+- **Activity history: Drives, Parking drain & Sentry log** — segmented view under **Trips** (`/trips`, `/parking`, `/sentry`):
+  - **Drives** — distance, duration, battery & energy used (`kWh`), efficiency (`Wh/km`), average & max speed, outside temperature, navigation destination, expandable mini-map, and **assisted-driving km & share** (when streamed by HW4 / firmware `2025.44.25.5+`; hidden automatically if absent).
+  - **Parking drain** — idle/phantom drain between drives and charges with kWh & km lost, `%/day` rate, duration, low-confidence flag when asleep, derived cause (**Sentry**, **Climate**, **Overheat protect**, **Standby**), and linked Sentry event counts.
+  - **Sentry event log** — timestamped Aware and Panic triggers with All/Panic/Aware filters, inline mini-maps, and one-tap Map jump (no video).
 - **Charging & cost tracking** — classifies sessions as **Home**, **Supercharger**, **DC fast**, or **AC**, shows electrical telemetry (average/peak power, voltage, amps, phases), calculates session costs from your electricity rates, and supports per-session manual cost overrides.
-- **Monthly stats & battery health** — 6-month summaries (distance, efficiency, charging spend, Home vs Supercharger vs DC/AC share), daily battery health trend (`range at 100%` and pack energy), plus SoC, daily/weekly distance, and weekly energy charts.
+- **Monthly stats, parking drain & battery health** — 6-month summaries (distance, efficiency, assisted-driving km when present, charging spend, Home vs Supercharger vs DC/AC share), monthly parking drain & cause breakdown, daily battery health trend (`range at 100%` and pack energy), plus SoC, daily/weekly distance, and weekly energy charts.
 - **iOS-first PWA feel** — 5-tab translucent bottom bar (**Car**, **Map**, **Trips**, **Charging**, **Stats**), dark-first visual system with automatic light mode, pull-to-refresh, subtle view transitions, and sparing native haptic feedback (native iOS switch ticks on iOS 18+ / `navigator.vibrate` on Android, with a Settings toggle).
-- **Passkey sign-in & Settings** — WebAuthn / Face ID, no password, long-lived session, and a dedicated **Settings** screen (reached from the Car header gear button) for currency, electricity rates, Home location/radius, tire pressure threshold, haptics, and backup passkeys.
+- **Passkey sign-in & Settings** — WebAuthn / Face ID, no password, long-lived session, and a dedicated **Settings** screen (reached from the Car header gear button) for currency, electricity rates, Home location/radius, tire pressure threshold, **Notifications**, haptics, and backup passkeys.
 - **Self-hosted and single-user** — one small Node.js server you run yourself, plus the companion Fleet Telemetry stack in [`telemetry/`](telemetry/).
 
 ## Screenshots
@@ -22,13 +26,19 @@ Vroom is a private, single-user dashboard for **Tesla vehicles only** (Model 3, 
 <p align="center">
   <img src="docs/screenshots/car.png" alt="Car: live status pill, battery hero, security, climate, tires, battery, and software cards" width="160">
   <img src="docs/screenshots/car-tires.png" alt="Car Tires sheet: top-down tire pressure diagram and per-corner bar readings" width="160">
-  <img src="docs/screenshots/map.png" alt="Map: live vehicle position on a dark vector map" width="160">
-  <img src="docs/screenshots/trips.png" alt="Trips: recent trips with distance, energy, Wh/km efficiency, speed, and destination" width="160">
+  <img src="docs/screenshots/map.png" alt="Map: live vehicle position and Sentry event markers on a dark vector map" width="160">
+  <img src="docs/screenshots/trips.png" alt="Trips: recent drives with distance, energy, Wh/km efficiency, assisted-driving share, and destination" width="160">
 </p>
 
 <p align="center">
+  <img src="docs/screenshots/parking.png" alt="Parking drain: idle drain cards with kWh/km lost, %/day rate, cause chips, and Sentry counts" width="160">
+  <img src="docs/screenshots/sentry.png" alt="Sentry event log: Aware and Panic triggers with filters and location preview" width="160">
   <img src="docs/screenshots/charging.png" alt="Charging: charger-type filter, electrical telemetry, and session cost tracking" width="160">
-  <img src="docs/screenshots/stats.png" alt="Stats: monthly summary, charging share, battery health trend, and activity charts" width="160">
+  <img src="docs/screenshots/stats.png" alt="Stats: monthly summary, parking drain breakdown, battery health trend, and activity charts" width="160">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/notifications.png" alt="Settings Notifications: Web Push enrollment, per-type switches, thresholds, and quiet hours" width="160">
   <img src="docs/screenshots/settings.png" alt="Settings: charging prices, home location, tire threshold, haptics toggle, and passkeys" width="160">
   <img src="docs/screenshots/login.png" alt="Sign in: passkey sign-in screen" width="160">
 </p>
@@ -71,7 +81,7 @@ echo <CODE> | npm run approve-setup -- -
 
 ## Following a real Tesla
 
-The dashboard talks to a **read-only** HTTP API (`UPSTREAM_URL`, default `http://127.0.0.1:8787`) with the routes `/latest`, `/trips`, `/charges`, `/alerts`, `/battery`, `/events`, `/stats` and `/health`. This repository also includes a sanitized **telemetry** stack under [`telemetry/`](telemetry/) (official `tesla/fleet-telemetry`, Mosquitto, a Python ingestor, Caddy templates, and helper scripts).
+The dashboard talks to a **read-only** HTTP API (`UPSTREAM_URL`, default `http://127.0.0.1:8787`) with the routes `/latest`, `/trips`, `/charges`, `/parking`, `/sentry`, `/alerts`, `/battery`, `/events`, `/stats` and `/health`. This repository also includes a sanitized **telemetry** stack under [`telemetry/`](telemetry/) (official `tesla/fleet-telemetry`, Mosquitto, a Python ingestor, Caddy templates, and helper scripts).
 
 End-to-end you will need, at minimum:
 
@@ -98,7 +108,7 @@ See [docs/DEPLOY.md](docs/DEPLOY.md) and [telemetry/README.md](telemetry/README.
 | `npm run typecheck`          | Typecheck Node, web and service worker                                                                                                  |
 | `npm run lint`               | Biome + `typecheck`                                                                                                                     |
 | `npm run approve-setup -- -` | Approve a reverse-pairing code (from stdin) for the first passkey                                                                       |
-| `npm run cli -- <cmd>`       | `list-setup-requests`, `list-passkeys`, `reset-passkeys --confirm`                                                                      |
+| `npm run cli -- <cmd>`       | `list-setup-requests`, `list-passkeys`, `reset-passkeys --confirm`, `vapid-generate <FILE>`                                             |
 
 In production: `echo <CODE> | docker compose exec -T vroom node dist/server/cli.js approve-setup -` (see `docs/DEPLOY.md`).
 
@@ -112,6 +122,9 @@ Copy [`.env.example`](.env.example). Important variables:
 - `LOCALE` / `TIME_ZONE` — UI formatting (defaults `en-US` and `UTC`, which use 12-hour AM/PM times and month-day dates). Set `LOCALE=en-GB` and e.g. `TIME_ZONE=Europe/Madrid` for 24-hour times and day-month dates (`28 Nov 2026`).
 - `UPSTREAM_URL` — read-only telemetry API, must be a loopback or private host.
 - `HOST` — bind address; public and wildcard binds are refused unless `ALLOW_PUBLIC_BIND=1`.
+- `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` — optional Web Push keys (leave unset to disable push notifications; generate directly to `.env` with `npm run cli -- vapid-generate .env --subject mailto:you@example.com`).
+- `PUSH_POLL_INTERVAL_MS` — local ingestor poll interval for notification rules (default `60000`).
+- `WEATHER_API_URL` — Open-Meteo endpoint called server-side only when parked with a window open (coordinates rounded to 2 decimals / ~1 km; default `https://api.open-meteo.com/v1/forecast`).
 
 Architecture and threat model: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
