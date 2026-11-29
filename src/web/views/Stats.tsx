@@ -119,6 +119,8 @@ export function StatsView({ authStatus, onLogout }: { authStatus: AuthStatus; on
           </button>
         </div>
       </Card>
+
+      <footer class="app-version">Vroom v{__APP_VERSION__}</footer>
     </div>
   );
 }

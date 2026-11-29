@@ -7,6 +7,7 @@ import { createMockUpstream } from '../../src/mock/upstream.ts';
 import { loadConfig } from '../../src/server/config.ts';
 import { validateQuery } from '../../src/server/proxy/routes.ts';
 import { FetchUpstreamClient, UpstreamError } from '../../src/server/proxy/upstream.ts';
+import { APP_VERSION } from '../../src/server/version.ts';
 import { UPSTREAM_ENDPOINTS } from '../../src/shared/upstream-types.ts';
 import { DARK_STYLE_URL } from '../../src/web/lib/map.ts';
 import { buildTestApp, fakeUpstream } from '../helpers/app.ts';
@@ -31,7 +32,7 @@ describe('app', () => {
     const { app } = buildTestApp();
     const res = await app.request('/healthz');
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true });
+    expect(await res.json()).toEqual({ ok: true, version: APP_VERSION });
   });
 
   it.each(UPSTREAM_ENDPOINTS)('GET /api/%s without session -> 401 and upstream untouched', async (endpoint) => {
