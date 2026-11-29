@@ -58,6 +58,25 @@ ENDED_CHARGE_STATES = {
 DRIVE_GEARS = {"d", "r", "n", "drive", "reverse", "neutral", "shiftdrive", "shiftreverse", "shiftneutral"}
 PARK_GEARS = {"p", "park", "shiftpark", "shiftrangepark"}
 
+# Location-like signals are stored in value_text as compact JSON {"latitude":..,"longitude":..}.
+LOCATION_SIGNALS = {"Location", "DestinationLocation"}
+# Navigation destination signals. Tesla reports them invalid while no destination is set.
+NAV_SIGNALS = {
+    "DestinationName",
+    "DestinationLocation",
+    "MinutesToArrival",
+    "MilesToArrival",
+    "ExpectedEnergyPercentAtTripArrival",
+    "RouteTrafficMinutesDelay",
+}
+
+# Columns added after the first schema. Each is nullable, so rows that predate it stay valid.
+COLUMN_MIGRATIONS = (
+    ("trips", "dest_name", "TEXT"),
+    ("trips", "dest_lat", "REAL"),
+    ("trips", "dest_lon", "REAL"),
+)
+
 _db_lock = threading.Lock()
 _db: sqlite3.Connection | None = None
 
@@ -139,9 +158,26 @@ def to_float(value: Any) -> float | None:
 def to_text(value: Any) -> str:
     if value is None:
         return ""
+    if isinstance(value, dict):
+        for k in ("stringValue", "string_value"):
+            if isinstance(value.get(k), str):
+                return value[k]
     if isinstance(value, (dict, list)):
         return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
     return str(value)
+
+
+def is_invalid(value: Any) -> bool:
+    """True when a decoded Tesla Value carries the `invalid` oneof member instead of a typed value.
+
+    Decoded payloads arrive as {"invalid": true}, or still wrapped as {"value": {"invalid": true}}.
+    The oneof being set to `invalid` at all means "no value", whatever the bool says.
+    """
+    if not isinstance(value, dict):
+        return False
+    if "invalid" in value or "Invalid" in value:
+        return True
+    return any(isinstance(value.get(k), dict) and is_invalid(value[k]) for k in ("value", "Value"))
 
 
 def miles_to_km(miles: float | None) -> float | None:
@@ -247,6 +283,9 @@ def connect_db() -> sqlite3.Connection:
             start_soc REAL,
             end_soc REAL,
             max_speed_kmh REAL,
+            dest_name TEXT,
+            dest_lat REAL,
+            dest_lon REAL,
             status TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_trips_vin_started ON trips (vin, started_at);
@@ -277,7 +316,17 @@ def connect_db() -> sqlite3.Connection:
         );
         """
     )
+    migrate_schema(conn)
     return conn
+
+
+def migrate_schema(conn: sqlite3.Connection) -> None:
+    """Add columns that a database created by an older ingestor lacks. Additive and idempotent:
+    existing rows are kept and the new columns stay NULL on them."""
+    for table, column, decl in COLUMN_MIGRATIONS:
+        existing = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+        if column not in existing:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
 
 
 def db() -> sqlite3.Connection:
@@ -414,6 +463,24 @@ def update_trip_metrics(vin: str, speed_mph: float | None) -> None:
         db().execute("UPDATE trips SET max_speed_kmh=? WHERE id=?", (round(kmh, 2), trip["id"]))
 
 
+def update_trip_destination(vin: str, signal: str, text: str) -> None:
+    """Keep the last valid destination seen while a trip is open on that trip (dest_* only).
+
+    Invalid or empty values, i.e. navigation cleared, are stored as empty text and skipped here,
+    so the trip keeps the last destination that was actually set.
+    """
+    trip = open_trip(vin)
+    if not trip:
+        return
+    if signal == "DestinationName":
+        if text:
+            db().execute("UPDATE trips SET dest_name=? WHERE id=?", (text, trip["id"]))
+    elif signal == "DestinationLocation":
+        lat, lon = extract_location(text)
+        if lat is not None and lon is not None:
+            db().execute("UPDATE trips SET dest_lat=?, dest_lon=? WHERE id=?", (lat, lon, trip["id"]))
+
+
 def start_charge(vin: str, ts: datetime) -> None:
     if open_charge(vin):
         return
@@ -487,12 +554,20 @@ def upsert_latest(vin: str, signal: str, text: str, number: float | None, ts: da
 
 
 def store_event(vin: str, signal: str, value: Any, ts: datetime, raw: Any) -> None:
-    number = to_float(value)
-    if signal == "Location":
+    # An invalid Value (or an empty one) is stored as "no value": empty text, NULL number. That
+    # clears vehicle_latest, so the Live view never keeps showing a stale reading.
+    invalid = is_invalid(value)
+    number = None if invalid else to_float(value)
+    if signal in LOCATION_SIGNALS:
         lat, lon = extract_location(value)
-        text = json.dumps({"latitude": lat, "longitude": lon}, separators=(",", ":")) if lat is not None else to_text(value)
+        if lat is not None:
+            text = json.dumps({"latitude": lat, "longitude": lon}, separators=(",", ":"))
+        else:
+            text = "" if invalid else to_text(value)
     else:
-        text = to_text(value)
+        text = "" if invalid else to_text(value)
+        if signal == "DestinationName":
+            text = text.strip()
     raw_json = json.dumps(raw, ensure_ascii=False, default=str) if raw is not None else None
     db().execute(
         """
@@ -502,6 +577,9 @@ def store_event(vin: str, signal: str, value: Any, ts: datetime, raw: Any) -> No
         (iso(ts), vin, signal, text, number, raw_json),
     )
     upsert_latest(vin, signal, text, number, ts)
+
+    if signal in NAV_SIGNALS:
+        update_trip_destination(vin, signal, text)
 
     gear = text if signal == "Gear" else None
     speed = number if signal == "VehicleSpeed" else None

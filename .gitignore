@@ -11,3 +11,4 @@ telemetry/certs/
 telemetry/config.json
 telemetry/caddy/Caddyfile
 telemetry/caddy/web/.well-known/appspecific/*.pem
+__pycache__/
