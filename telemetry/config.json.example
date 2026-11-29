@@ -1,0 +1,50 @@
+{
+  "host": "0.0.0.0",
+  "port": 443,
+  "log_level": "info",
+  "json_log_enable": true,
+  "namespace": "tesla_telemetry",
+  "transmit_decoded_records": true,
+  "reliable_ack_sources": {
+    "V": "mqtt",
+    "alerts": "mqtt",
+    "errors": "mqtt"
+  },
+  "mqtt": {
+    "broker": "mosquitto:1883",
+    "client_id": "fleet-telemetry",
+    "topic_base": "telemetry",
+    "qos": 1,
+    "retained": false,
+    "connect_timeout_ms": 30000,
+    "publish_timeout_ms": 2500,
+    "keep_alive_seconds": 30
+  },
+  "rate_limit": {
+    "enabled": true,
+    "message_interval_time": 30,
+    "message_limit": 10000
+  },
+  "records": {
+    "alerts": [
+      "logger",
+      "mqtt"
+    ],
+    "errors": [
+      "logger",
+      "mqtt"
+    ],
+    "V": [
+      "logger",
+      "mqtt"
+    ],
+    "connectivity": [
+      "logger",
+      "mqtt"
+    ]
+  },
+  "tls": {
+    "server_cert": "/etc/certs/server/tls.crt",
+    "server_key": "/etc/certs/server/tls.key"
+  }
+}

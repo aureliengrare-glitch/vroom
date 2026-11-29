@@ -1,0 +1,186 @@
+import {
+  APP_NAME,
+  APP_SHORT_NAME,
+  DEFAULT_LOCALE,
+  DEFAULT_OWNER_DISPLAY_NAME,
+  DEFAULT_TIME_ZONE,
+} from '../shared/brand.ts';
+import { isPrivateIp } from './http/client-ip.ts';
+
+/**
+ * Environment configuration. Parsed once at startup; invalid config aborts the process
+ * with a message that never echoes secret values.
+ */
+
+export interface Config {
+  /**
+   * Bind address. Loopback or private (RFC1918, link-local, 100.64/10) by default; never a
+   * wildcard. A public address needs ALLOW_PUBLIC_BIND=1 (see ARCHITECTURE.md §Deployment).
+   */
+  host: string;
+  /** True when ALLOW_PUBLIC_BIND=1 let HOST be a public address. Logged as a warning at startup. */
+  allowPublicBind: boolean;
+  port: number;
+  /** Read-only telemetry ingestor base URL, no trailing slash. Always http(s) on a loopback or private host. */
+  upstreamUrl: string;
+  upstreamTimeoutMs: number;
+  /** WebAuthn relying party ID, e.g. "example.duckdns.org" or "localhost". */
+  rpId: string;
+  rpName: string;
+  /** Exact expected Origin, e.g. "https://example.duckdns.org" or "http://localhost:5173". */
+  origin: string;
+  /** Product name shown in the PWA and WebAuthn relying party. */
+  appName: string;
+  appShortName: string;
+  /** Display name stored with the single owner account and shown by the authenticator. */
+  ownerDisplayName: string;
+  /** BCP 47 locale used by the UI (dates, numbers, relative time). */
+  locale: string;
+  /** IANA time zone used by the UI and the operator CLI. */
+  timeZone: string;
+  /** Directory for the dashboard's own auth database (auth.sqlite). */
+  dataDir: string;
+  /** Directory with the built frontend (vite build output). */
+  staticDir: string;
+  /** Serve staticDir. scripts/dev.ts sets false because Vite serves the frontend in dev. */
+  serveStatic: boolean;
+  /** Secure cookie + "__Host-" prefix. Only false for http://localhost dev. */
+  cookieSecure: boolean;
+  /** Peers whose X-Forwarded-* headers are trusted (IPs or CIDRs). */
+  trustedProxies: string[];
+  sessionTtlDays: number;
+  /** Sliding renewal: re-issue cookie/extend expiry when last renewal is older than this. */
+  sessionRenewAfterHours: number;
+  /** Let a logged-in owner register a backup passkey. */
+  allowAdditionalPasskeys: boolean;
+  logLevel: 'debug' | 'info' | 'warn' | 'error';
+}
+
+export class ConfigError extends Error {
+  override name = 'ConfigError';
+}
+
+type Env = Record<string, string | undefined>;
+
+const LOCALHOST_NAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
+const WILDCARD_HOSTS = new Set(['0.0.0.0', '::', '[::]', '']);
+const HTTP_PROTOCOLS = new Set(['http:', 'https:']);
+
+/**
+ * Loopback or private host, as written in HOST or in a URL: names are not resolved, so only the
+ * literal "localhost" and private IP literals count. URL hostnames keep IPv6 in brackets.
+ */
+function isPrivateHost(hostname: string): boolean {
+  const bare = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  return bare === 'localhost' || isPrivateIp(bare);
+}
+
+function str(env: Env, key: string, fallback: string): string {
+  const v = env[key]?.trim();
+  return v === undefined || v === '' ? fallback : v;
+}
+
+function int(env: Env, key: string, fallback: number, min: number, max: number): number {
+  const raw = env[key]?.trim();
+  if (raw === undefined || raw === '') return fallback;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < min || n > max) {
+    throw new ConfigError(`${key} must be an integer in [${min}, ${max}]`);
+  }
+  return n;
+}
+
+function bool(env: Env, key: string, fallback: boolean): boolean {
+  const raw = env[key]?.trim().toLowerCase();
+  if (raw === undefined || raw === '') return fallback;
+  if (['1', 'true', 'yes', 'on'].includes(raw)) return true;
+  if (['0', 'false', 'no', 'off'].includes(raw)) return false;
+  throw new ConfigError(`${key} must be a boolean`);
+}
+
+export function loadConfig(env: Env = process.env): Config {
+  const host = str(env, 'HOST', '127.0.0.1');
+  if (WILDCARD_HOSTS.has(host)) {
+    throw new ConfigError('HOST must be a specific address (127.0.0.1 or a docker bridge IP), not a wildcard');
+  }
+  const allowPublicBind = bool(env, 'ALLOW_PUBLIC_BIND', false);
+  if (!allowPublicBind && !isPrivateHost(host)) {
+    throw new ConfigError(
+      'HOST must be a loopback or private address (RFC1918, link-local, 100.64/10); set ALLOW_PUBLIC_BIND=1 to bind to a public one',
+    );
+  }
+
+  const upstreamRaw = str(env, 'UPSTREAM_URL', 'http://127.0.0.1:8787');
+  let upstream: URL;
+  try {
+    upstream = new URL(upstreamRaw);
+  } catch {
+    throw new ConfigError('UPSTREAM_URL must be an http(s) URL on a loopback or private host');
+  }
+  if (!HTTP_PROTOCOLS.has(upstream.protocol) || !isPrivateHost(upstream.hostname)) {
+    throw new ConfigError('UPSTREAM_URL must be an http(s) URL on a loopback or private host');
+  }
+
+  const origin = str(env, 'ORIGIN', 'http://localhost:5173').replace(/\/+$/, '');
+  let originUrl: URL;
+  try {
+    originUrl = new URL(origin);
+  } catch {
+    throw new ConfigError('ORIGIN must be an absolute URL');
+  }
+  const isLocalOrigin = LOCALHOST_NAMES.has(originUrl.hostname);
+  if (originUrl.protocol !== 'https:' && !(originUrl.protocol === 'http:' && isLocalOrigin)) {
+    throw new ConfigError('ORIGIN must be https:// (http:// is only allowed for localhost)');
+  }
+
+  const rpId = str(env, 'RP_ID', originUrl.hostname);
+  if (originUrl.hostname !== rpId && !originUrl.hostname.endsWith(`.${rpId}`)) {
+    throw new ConfigError('RP_ID must equal the ORIGIN hostname or be a parent domain of it');
+  }
+
+  const cookieSecure = bool(env, 'COOKIE_SECURE', !isLocalOrigin);
+  if (!cookieSecure && !isLocalOrigin) {
+    throw new ConfigError('COOKIE_SECURE=false is only allowed with a localhost ORIGIN');
+  }
+
+  const logLevel = str(env, 'LOG_LEVEL', 'info');
+  if (!['debug', 'info', 'warn', 'error'].includes(logLevel)) {
+    throw new ConfigError('LOG_LEVEL must be debug|info|warn|error');
+  }
+
+  const locale = str(env, 'LOCALE', DEFAULT_LOCALE);
+  const timeZone = str(env, 'TIME_ZONE', DEFAULT_TIME_ZONE);
+  try {
+    new Intl.DateTimeFormat(locale, { timeZone });
+  } catch {
+    throw new ConfigError('LOCALE must be a valid BCP 47 tag and TIME_ZONE a valid IANA time zone');
+  }
+
+  return {
+    host,
+    allowPublicBind,
+    port: int(env, 'PORT', 8790, 1, 65535),
+    upstreamUrl: upstreamRaw.replace(/\/+$/, ''),
+    upstreamTimeoutMs: int(env, 'UPSTREAM_TIMEOUT_MS', 5000, 100, 60000),
+    rpId,
+    rpName: str(env, 'RP_NAME', str(env, 'APP_NAME', APP_NAME)),
+    origin,
+    appName: str(env, 'APP_NAME', APP_NAME),
+    appShortName: str(env, 'APP_SHORT_NAME', APP_SHORT_NAME),
+    ownerDisplayName: str(env, 'OWNER_DISPLAY_NAME', DEFAULT_OWNER_DISPLAY_NAME),
+    locale,
+    timeZone,
+    dataDir: str(env, 'DATA_DIR', './data'),
+    staticDir: str(env, 'STATIC_DIR', './dist/web'),
+    serveStatic: bool(env, 'SERVE_STATIC', true),
+    cookieSecure,
+    trustedProxies: str(env, 'TRUSTED_PROXIES', '127.0.0.1,::1')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+    sessionTtlDays: int(env, 'SESSION_TTL_DAYS', 365, 1, 400),
+    sessionRenewAfterHours: int(env, 'SESSION_RENEW_AFTER_HOURS', 24, 1, 24 * 30),
+    allowAdditionalPasskeys: bool(env, 'ALLOW_ADDITIONAL_PASSKEYS', true),
+    logLevel: logLevel as Config['logLevel'],
+  };
+}

@@ -1,0 +1,15 @@
+{
+  // Node side: server, shared, mock upstream, scripts, tests.
+  // Runs natively via Node 24 type stripping in dev; emitted by tsconfig.build.json for prod.
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "lib": ["ES2023"],
+    "types": ["node"],
+    "noEmit": true
+  },
+  "include": ["src/server", "src/shared", "src/mock", "scripts", "test", "vite.config.ts", "vitest.config.ts"],
+  // Uses DOM/web globals or imports browser modules: type-checked by src/web/tsconfig.json instead.
+  "exclude": ["test/web/setup-flow.test.ts"]
+}

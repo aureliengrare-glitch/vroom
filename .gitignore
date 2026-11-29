@@ -1,0 +1,13 @@
+node_modules/
+dist/
+data/
+.env
+*.log
+coverage/
+
+telemetry/.env
+telemetry/data/
+telemetry/certs/
+telemetry/config.json
+telemetry/caddy/Caddyfile
+telemetry/caddy/web/.well-known/appspecific/*.pem

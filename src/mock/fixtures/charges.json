@@ -1,0 +1,15 @@
+{
+  "vin": "5YJ3E1EA7KF000001",
+  "charges": [
+    {
+      "id": 2, "started_at": "2025-01-13T22:00:00Z", "ended_at": "2025-01-14T03:10:00Z",
+      "start_soc": 52, "end_soc": 90, "energy_added_kwh": 29.4, "max_power_kw": 7.2,
+      "charger_type": "AC", "lat": 39.4699, "lon": -0.3763, "status": "closed"
+    },
+    {
+      "id": 1, "started_at": "2025-01-11T15:20:00Z", "ended_at": "2025-01-11T15:48:00Z",
+      "start_soc": 18, "end_soc": 80, "energy_added_kwh": 47.8, "max_power_kw": 168.5,
+      "charger_type": "DC", "lat": 39.5143, "lon": -0.4189, "status": "closed"
+    }
+  ]
+}

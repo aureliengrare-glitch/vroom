@@ -1,0 +1,70 @@
+import { DatabaseSync } from 'node:sqlite';
+import { type AppDeps, createApp } from '../../src/server/app.ts';
+import { MemoryChallengeStore } from '../../src/server/auth/challenges.ts';
+import { SessionManager } from '../../src/server/auth/sessions.ts';
+import { SetupPairingService } from '../../src/server/auth/setup-pairing.ts';
+import { migrate, SqliteAuthStore } from '../../src/server/auth/store.ts';
+import { SimpleWebAuthnService } from '../../src/server/auth/webauthn.ts';
+import { loadConfig } from '../../src/server/config.ts';
+import type { Logger } from '../../src/server/logger.ts';
+import type { UpstreamClient } from '../../src/server/proxy/upstream.ts';
+
+export const TEST_ORIGIN = 'http://localhost:5173';
+
+/** Controllable clock for expiry / sliding-renewal tests. */
+export function fakeClock(start = Date.UTC(2025, 0, 15, 8, 0, 0)) {
+  let t = start;
+  return {
+    now: () => t,
+    advance: (ms: number) => {
+      t += ms;
+    },
+  };
+}
+
+export const silentLogger: Logger = { debug() {}, info() {}, warn() {}, error() {} };
+
+export function memoryStore(): SqliteAuthStore {
+  const db = new DatabaseSync(':memory:');
+  db.exec('PRAGMA foreign_keys = ON');
+  migrate(db);
+  return new SqliteAuthStore(db);
+}
+
+/** Upstream fake that records calls and answers with a fixed body. */
+export function fakeUpstream(body: unknown = { ok: true }): UpstreamClient & { calls: unknown[][] } {
+  const calls: unknown[][] = [];
+  return {
+    calls,
+    async get(endpoint, query) {
+      calls.push([endpoint, query]);
+      return { status: 200, body: JSON.stringify(body) };
+    },
+  };
+}
+
+/** Full app wired with in-memory deps. Override any dependency per test. */
+export function buildTestApp(overrides: Partial<AppDeps> = {}) {
+  const clock = fakeClock();
+  const config = loadConfig({ ORIGIN: TEST_ORIGIN, RP_ID: 'localhost', DATA_DIR: ':memory:' });
+  const store = overrides.store ?? memoryStore();
+  const deps: AppDeps = {
+    config,
+    logger: silentLogger,
+    store,
+    setupPairing: new SetupPairingService({ store, now: clock.now }),
+    sessions: new SessionManager({
+      store,
+      ttlDays: config.sessionTtlDays,
+      renewAfterHours: config.sessionRenewAfterHours,
+      now: clock.now,
+    }),
+    challenges: new MemoryChallengeStore(clock.now),
+    webauthn: new SimpleWebAuthnService({ rpId: config.rpId, rpName: config.rpName, origin: config.origin }),
+    upstream: fakeUpstream(),
+    serveStatic: false,
+    now: clock.now,
+    ...overrides,
+  };
+  return { app: createApp(deps), deps, clock };
+}

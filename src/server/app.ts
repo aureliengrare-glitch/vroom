@@ -1,0 +1,85 @@
+import { Hono } from 'hono';
+import { AUTH_ROUTES } from '../shared/auth-api.ts';
+import type { ChallengeStore } from './auth/challenges.ts';
+import { requireSession } from './auth/middleware.ts';
+import { authRoutes } from './auth/routes.ts';
+import { type SessionManager, sessionCookieName } from './auth/sessions.ts';
+import type { SetupPairingService } from './auth/setup-pairing.ts';
+import type { AuthStore } from './auth/store.ts';
+import type { WebAuthnService } from './auth/webauthn.ts';
+import type { Config } from './config.ts';
+import { clientIp } from './http/client-ip.ts';
+import { requireJsonPostFromOrigin } from './http/csrf.ts';
+import type { AppEnv } from './http/env.ts';
+import { rateLimit } from './http/rate-limit.ts';
+import { requestLogger } from './http/request-logger.ts';
+import { noStore, securityHeaders } from './http/security-headers.ts';
+import { mountStatic } from './http/static.ts';
+import type { Logger } from './logger.ts';
+import { proxyRoutes } from './proxy/routes.ts';
+import type { UpstreamClient } from './proxy/upstream.ts';
+
+/** Everything the app needs, injected so tests can pass fakes (in-memory store, fake upstream, fixed clock). */
+export interface AppDeps {
+  config: Config;
+  logger: Logger;
+  store: AuthStore;
+  setupPairing: SetupPairingService;
+  sessions: SessionManager;
+  challenges: ChallengeStore;
+  webauthn: WebAuthnService;
+  upstream: UpstreamClient;
+  /** Serve the built frontend. False in dev (Vite serves it) and in most tests. */
+  serveStatic: boolean;
+  /** Optional clock override for tests. */
+  now?: () => number;
+}
+
+export function createApp(deps: AppDeps): Hono<AppEnv> {
+  const { config } = deps;
+  const app = new Hono<AppEnv>();
+  const cookie = {
+    name: sessionCookieName(config.cookieSecure),
+    secure: config.cookieSecure,
+    ttlDays: config.sessionTtlDays,
+  };
+
+  app.use('*', securityHeaders({ hsts: config.cookieSecure }));
+  app.use('*', clientIp(config.trustedProxies));
+  app.use('*', requestLogger(deps.logger));
+
+  // Liveness for docker/systemd. Public, reveals nothing about the car or the upstream.
+  app.get('/healthz', (c) => c.json({ ok: true }));
+
+  const now = deps.now ?? Date.now;
+  // Auth: no-store on everything, per-IP rate limits (setup polling has its own generous but
+  // bounded bucket so 2 s polls never exhaust /auth/*), and every POST goes through the CSRF guard.
+  app.use('/auth/*', noStore());
+  app.use(AUTH_ROUTES.setupRequest, rateLimit({ name: 'setup-request', windowMs: 5 * 60_000, max: 10, now }));
+  app.use(AUTH_ROUTES.setupStatus, rateLimit({ name: 'setup-status', windowMs: 60_000, max: 60, now }));
+  const authRateLimit = rateLimit({ name: 'auth', windowMs: 5 * 60_000, max: 20, now });
+  app.use('/auth/*', async (c, next) => {
+    if (c.req.path === AUTH_ROUTES.setupRequest || c.req.path === AUTH_ROUTES.setupStatus) {
+      return next();
+    }
+    return authRateLimit(c, next);
+  });
+  app.on('POST', '/auth/*', requireJsonPostFromOrigin(config.origin));
+  app.route('/', authRoutes(deps));
+
+  // Data: no-store on everything, session required, read-only whitelist proxy to the ingestor.
+  app.use('/api/*', noStore());
+  app.use('/api/*', rateLimit({ name: 'api', windowMs: 60_000, max: 300, now }));
+  app.use('/api/*', requireSession(deps.sessions, cookie));
+  app.route('/api', proxyRoutes(deps.upstream));
+
+  if (deps.serveStatic) mountStatic(app, config.staticDir);
+
+  app.notFound((c) => c.json({ error: 'not_found' }, 404));
+  app.onError((err, c) => {
+    deps.logger.error('unhandled error', { path: c.req.path, err: err.message });
+    return c.json({ error: 'internal_error' }, 500);
+  });
+
+  return app;
+}

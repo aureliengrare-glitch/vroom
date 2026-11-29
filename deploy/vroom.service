@@ -1,0 +1,26 @@
+# Example systemd unit: copy to /etc/systemd/system/vroom.service
+# Adjust User, WorkingDirectory and paths as needed.
+[Unit]
+Description=Vroom dashboard PWA
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=vroom
+Group=vroom
+WorkingDirectory=/srv/vroom
+EnvironmentFile=/srv/vroom/.env
+ExecStart=/usr/bin/node dist/server/main.js
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/vroom/data
+PrivateTmp=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

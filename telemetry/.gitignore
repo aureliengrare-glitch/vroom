@@ -1,0 +1,5 @@
+.env
+data/
+certs/
+caddy/web/.well-known/appspecific/*.pem
+*.bak

@@ -1,0 +1,78 @@
+# Companion Fleet Telemetry stack. Does not include the Vroom dashboard.
+# Copy .env.example to .env, set DOMAIN and EXPECTED_VIN, generate certs, then:
+#   docker compose -f telemetry/docker-compose.yml up -d
+#
+# Caddy binds host ports 80/443 on all interfaces by default so Let's Encrypt HTTP-01
+# can work. Restrict with a firewall if the host has other sites.
+# The ingestor API is bound to 127.0.0.1 only.
+
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    networks:
+      - telemetry
+    expose:
+      - "1883"
+
+  fleet-telemetry:
+    image: tesla/fleet-telemetry:latest
+    restart: unless-stopped
+    depends_on:
+      - mosquitto
+    ports:
+      - "8443:443"
+    volumes:
+      - ./config.json:/etc/fleet-telemetry/config.json:ro
+      - ./certs/tls.crt:/etc/certs/server/tls.crt:ro
+      - ./certs/tls.key:/etc/certs/server/tls.key:ro
+    command: ["/fleet-telemetry", "-config=/etc/fleet-telemetry/config.json"]
+    networks:
+      - telemetry
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy/web:/srv:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - telemetry
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  ingestor:
+    build:
+      context: ./ingestor
+    restart: unless-stopped
+    depends_on:
+      - mosquitto
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - ./data:/data
+    environment:
+      MQTT_HOST: mosquitto
+      MQTT_PORT: "1883"
+      MQTT_TOPIC_BASE: telemetry
+      SQLITE_PATH: /data/vehicle.db
+      API_HOST: 0.0.0.0
+      API_PORT: "8787"
+      EXPECTED_VIN: ${EXPECTED_VIN:-5YJ3E1EA7KF000001}
+    networks:
+      - telemetry
+
+volumes:
+  caddy_data:
+  caddy_config:
+
+networks:
+  telemetry:
+    driver: bridge

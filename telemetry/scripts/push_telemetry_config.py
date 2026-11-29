@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Push a signed fleet_telemetry_config through a local tesla-http-proxy.
+
+Requires the official Vehicle Command proxy (https://github.com/tesla/vehicle-command)
+listening locally. Configuration is read from environment variables and local files;
+this script never prints tokens, keys or certificate bodies.
+
+Environment:
+  TESLA_VIN              (required) 17-character VIN
+  TESLA_DOMAIN           (required) partner hostname, must match the TLS SAN
+  TESLA_TELEMETRY_CA     (required) path to the Fleet Telemetry CA PEM
+  TESLA_TOKENS_FILE      (required) JSON file with {"access_token": "..."}
+  TESLA_HTTP_PROXY       default https://localhost:4443
+  TESLA_PROXY_CA         optional PEM used to verify the proxy's TLS cert
+  TESLA_TELEMETRY_PORT   default 8443
+"""
+from __future__ import annotations
+
+import json
+import os
+import ssl
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+
+def require(name: str) -> str:
+    value = os.environ.get(name, "").strip()
+    if not value:
+        print(f"ERROR: set {name}", file=sys.stderr)
+        sys.exit(2)
+    return value
+
+
+def main() -> int:
+    vin = require("TESLA_VIN")
+    if len(vin) != 17:
+        print("ERROR: TESLA_VIN must be 17 characters", file=sys.stderr)
+        return 2
+    domain = require("TESLA_DOMAIN")
+    ca_path = Path(require("TESLA_TELEMETRY_CA"))
+    tokens_path = Path(require("TESLA_TOKENS_FILE"))
+    proxy = os.environ.get("TESLA_HTTP_PROXY", "https://localhost:4443").rstrip("/")
+    port = int(os.environ.get("TESLA_TELEMETRY_PORT", "8443"))
+    exp_days = int(os.environ.get("TESLA_TELEMETRY_EXP_DAYS", "364"))
+
+    ca = ca_path.read_text().strip() + "\n"
+    access = json.loads(tokens_path.read_text())["access_token"]
+
+    def interval(seconds: int) -> dict:
+        return {"interval_seconds": seconds}
+
+    fields = {
+        "Location": {"interval_seconds": 10, "minimum_delta": 20},
+        "VehicleSpeed": interval(10),
+        "Gear": interval(5),
+        "Odometer": interval(60),
+        "Soc": interval(30),
+        "BatteryLevel": interval(60),
+        "EstBatteryRange": interval(120),
+        "ChargeState": interval(10),
+        "DetailedChargeState": interval(10),
+        "ACChargingPower": interval(60),
+        "DCChargingPower": interval(30),
+        "ACChargingEnergyIn": interval(60),
+        "DCChargingEnergyIn": interval(60),
+        "ChargeLimitSoc": interval(120),
+        "TimeToFullCharge": interval(120),
+        "FastChargerPresent": interval(30),
+        "InsideTemp": interval(120),
+        "OutsideTemp": interval(120),
+        "Locked": interval(10),
+        "SentryMode": interval(60),
+        "Version": interval(3600),
+    }
+    payload = {
+        "vins": [vin],
+        "config": {
+            "hostname": domain,
+            "port": port,
+            "ca": ca,
+            "fields": fields,
+            "alert_types": ["service"],
+            "exp": int(time.time()) + exp_days * 86400,
+        },
+    }
+
+    ctx = ssl.create_default_context()
+    proxy_ca = os.environ.get("TESLA_PROXY_CA", "").strip()
+    if proxy_ca:
+        ctx.load_verify_locations(proxy_ca)
+    else:
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+
+    req = urllib.request.Request(
+        f"{proxy}/api/1/vehicles/fleet_telemetry_config",
+        data=json.dumps(payload).encode(),
+        method="POST",
+        headers={"Authorization": "Bearer " + access, "Content-Type": "application/json"},
+    )
+    print(f"hostname={domain} port={port} fields={len(fields)}")
+    try:
+        with urllib.request.urlopen(req, context=ctx, timeout=60) as response:
+            body = response.read().decode("utf-8", "replace")[:2000]
+            print("http", response.status)
+            print(body)
+            return 0
+    except urllib.error.HTTPError as exc:
+        print("http", exc.code)
+        print(exc.read().decode("utf-8", "replace")[:2000])
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

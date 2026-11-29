@@ -1,0 +1,19 @@
+# Local development on Linux with host networking (WebAuthn needs "localhost").
+# Prefer `npm run dev:mock` on the host when Node 24 is installed.
+# Usage: docker compose -f docker-compose.dev.yml up --build
+services:
+  vroom-dev:
+    image: node:24
+    working_dir: /app
+    network_mode: host
+    volumes:
+      - .:/app
+      - dev-npm:/app/node_modules
+    command: ["bash", "-lc", "npm ci && npm run dev:mock"]
+    environment:
+      ORIGIN: http://localhost:5173
+      RP_ID: localhost
+      RP_NAME: Vroom
+
+volumes:
+  dev-npm:

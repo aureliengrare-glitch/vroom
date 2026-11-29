@@ -1,0 +1,12 @@
+# Copy to telemetry/caddy/Caddyfile and replace example.duckdns.org
+# with your DOMAIN. The public-key handler MUST stay first.
+example.duckdns.org {
+	handle /.well-known/appspecific/com.tesla.3p.public-key.pem {
+		root * /srv
+		file_server
+	}
+
+	handle {
+		reverse_proxy host.docker.internal:8790
+	}
+}
