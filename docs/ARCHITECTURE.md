@@ -4,7 +4,7 @@ Status: v1 design, scaffold in place. Implementation follows [TASKS.md](./TASKS.
 
 ## 1. Context
 
-Single-user, single vehicle. A local ingestor (the companion stack in `telemetry/`, not modified by the dashboard process) exposes a read-only JSON API on `http://127.0.0.1:8787`. This project adds:
+Single-user, a single Tesla. A local ingestor (the companion stack in `telemetry/`, not modified by the dashboard process) exposes a read-only JSON API on `http://127.0.0.1:8787`. This project adds:
 
 - a small Node server that authenticates the owner with a passkey and proxies a fixed set of read-only GETs to the ingestor;
 - a mobile-first, installable PWA (English UI (locale and time zone are configurable), dark theme) that renders live status, map, trips, charges and stats.
