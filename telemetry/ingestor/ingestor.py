@@ -147,6 +147,10 @@ CHARGE_METRIC_SIGNALS = {
 }
 # Minimum distance for a trustworthy Wh/km (very short trips are dominated by standby consumption).
 MIN_WH_PER_KM_DISTANCE_KM = 0.5
+# Accept a delayed MilesSinceReset / SelfDrivingMilesSinceReset sample shortly after trip close
+# (before the next trip starts) so short trips still finalize assisted_km accurately.
+ASSISTED_LATE_WINDOW_SECONDS = 300
+ASSISTED_SIGNALS = {"MilesSinceReset", "SelfDrivingMilesSinceReset"}
 
 TRIP_API_COLUMNS = (
     "id", "vin", "started_at", "ended_at", "start_lat", "start_lon", "end_lat", "end_lon",
@@ -513,6 +517,17 @@ def latest_num(vin: str, *names: str) -> float | None:
         (vin, *names),
     ).fetchone()
     return float(row["value_num"]) if row else None
+
+
+def latest_num_with_ts(vin: str, name: str) -> tuple[float | None, datetime | None]:
+    row = db().execute(
+        "SELECT value_num, updated_at FROM vehicle_latest WHERE vin=? AND signal_name=? "
+        "AND value_num IS NOT NULL LIMIT 1",
+        (vin, name),
+    ).fetchone()
+    if not row:
+        return None, None
+    return float(row["value_num"]), parse_ts(row["updated_at"])
 
 
 def latest_text(vin: str, *names: str) -> str | None:
@@ -912,8 +927,15 @@ def finish_trip(vin: str, ts: datetime) -> None:
     odo = miles_to_km(latest_num(vin, "Odometer"))
     soc = latest_num(vin, "Soc", "BatteryLevel")
     energy = latest_num(vin, "EnergyRemaining")
-    end_msr = latest_num(vin, "MilesSinceReset")
-    end_sd = latest_num(vin, "SelfDrivingMilesSinceReset")
+    started = parse_ts(trip["started_at"])
+    raw_end_msr, msr_ts = latest_num_with_ts(vin, "MilesSinceReset")
+    raw_end_sd, sd_ts = latest_num_with_ts(vin, "SelfDrivingMilesSinceReset")
+    # Only compute assisted-driving km at close when at least one sample arrived during the trip;
+    # otherwise leave assisted_* NULL (not 0) so a short trip with no samples is not misreported,
+    # and can still be finalized if a delayed sample arrives within ASSISTED_LATE_WINDOW_SECONDS.
+    has_assisted_sample = (msr_ts is not None and msr_ts > started) or (sd_ts is not None and sd_ts > started)
+    end_msr = raw_end_msr if has_assisted_sample else None
+    end_sd = raw_end_sd if has_assisted_sample else None
     start_odo = trip["start_odometer_km"]
     distance = None
     if odo is not None and start_odo is not None and odo >= start_odo:
@@ -926,7 +948,6 @@ def finish_trip(vin: str, ts: datetime) -> None:
     if energy_used is not None and distance is not None and distance >= MIN_WH_PER_KM_DISTANCE_KM:
         wh_per_km = round(energy_used * 1000.0 / distance, 1)
     avg_speed = None
-    started = parse_ts(trip["started_at"])
     hours = (ts - started).total_seconds() / 3600.0
     if distance is not None and distance > 0 and hours > 0:
         avg_speed = round(distance / hours, 2)
@@ -969,6 +990,45 @@ def finish_trip(vin: str, ts: datetime) -> None:
         elif haversine_m(lat, lon, dlat, dlon) <= DEST_PLACE_MATCH_METRES:
             place_name = trip["dest_name"]
     start_parking(vin, ts, place_name=place_name)
+
+
+def maybe_finalize_recent_trip_assisted(vin: str, ts: datetime) -> None:
+    """If MilesSinceReset / SelfDrivingMilesSinceReset arrives shortly after a trip closed
+    (within ASSISTED_LATE_WINDOW_SECONDS and before any newer trip starts), finalize assisted_km
+    for that closed trip."""
+    if open_trip(vin):
+        return
+    trip = db().execute(
+        "SELECT * FROM trips WHERE vin=? ORDER BY id DESC LIMIT 1",
+        (vin,),
+    ).fetchone()
+    if not trip or trip["status"] != "closed" or not trip["ended_at"]:
+        return
+    if trip["start_self_driving_miles"] is None:
+        return
+    ended_at = parse_ts(trip["ended_at"])
+    delay_s = (ts - ended_at).total_seconds()
+    if delay_s < 0 or delay_s > ASSISTED_LATE_WINDOW_SECONDS:
+        return
+
+    end_msr = latest_num(vin, "MilesSinceReset")
+    end_sd = latest_num(vin, "SelfDrivingMilesSinceReset")
+    assisted_km, assisted_pct, assisted_reset = compute_assisted_driving(
+        trip["start_miles_since_reset"],
+        end_msr,
+        trip["start_self_driving_miles"],
+        end_sd,
+        trip["distance_km"],
+    )
+    db().execute(
+        """
+        UPDATE trips SET
+            end_miles_since_reset=?, end_self_driving_miles=?,
+            assisted_km=?, assisted_pct=?, assisted_reset_detected=?
+        WHERE id=?
+        """,
+        (end_msr, end_sd, assisted_km, assisted_pct, assisted_reset, trip["id"]),
+    )
 
 
 def maybe_start_or_extend_trip(vin: str, ts: datetime, speed_mph: float | None, gear: str | None) -> None:
@@ -1224,6 +1284,9 @@ def store_event(vin: str, signal: str, value: Any, ts: datetime, raw: Any) -> No
 
     if signal in PARKING_TRACKED_SIGNALS and not invalid:
         update_parking_metrics(vin, ts, signal, text)
+
+    if signal in ASSISTED_SIGNALS and not invalid:
+        maybe_finalize_recent_trip_assisted(vin, ts)
 
     if signal in BATTERY_SNAPSHOT_SIGNALS:
         maybe_snapshot_battery(vin, ts)

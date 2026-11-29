@@ -160,7 +160,10 @@ function SentryMiniMap({ event }: { event: SentryEvent }) {
       attributionControl: false,
     });
     const cls = event.kind === 'panic' ? 'sentry-marker sentry-marker--panic' : 'sentry-marker sentry-marker--aware';
-    new maplibregl.Marker({ element: markerElement(cls, 'sentry-marker__dot') }).setLngLat(center).addTo(map);
+    const pinEl = markerElement(cls, 'sentry-marker__halo', 'sentry-marker__dot');
+    const dot = pinEl.querySelector('.sentry-marker__dot');
+    if (dot) dot.textContent = '!';
+    new maplibregl.Marker({ element: pinEl }).setLngLat(center).addTo(map);
     const raf = requestAnimationFrame(() => map.resize());
     return () => {
       cancelAnimationFrame(raf);
@@ -168,7 +171,16 @@ function SentryMiniMap({ event }: { event: SentryEvent }) {
     };
   }, [event]);
 
-  return <div ref={ref} class="mini-map" />;
+  return (
+    <div>
+      <div ref={ref} class="mini-map" />
+      {event.lat !== null && event.lon !== null && (
+        <div class="mini-map__caption num">
+          {event.lat.toFixed(4)}, {event.lon.toFixed(4)}
+        </div>
+      )}
+    </div>
+  );
 }
 
 interface ActivityBundle {
@@ -259,8 +271,7 @@ export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
   const placeLabelFor = (lat: number | null, lon: number | null, placeName: string | null): string => {
     if (isAtHome(lat, lon, settings)) return 'Home';
     if (placeName) return placeName;
-    if (lat !== null && lon !== null) return `${lat.toFixed(3)}, ${lon.toFixed(3)}`;
-    return 'Parked';
+    return 'Parked location';
   };
 
   const title = segment === 'parking' ? 'Parking' : segment === 'sentry' ? 'Sentry' : 'Trips';
@@ -534,9 +545,7 @@ export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
                   <div class="list-card__top">
                     <div>
                       <div class="list-card__date">{place}</div>
-                      <div class="list-card__time">
-                        {formatDateTime(ev.ts)} · <RelativeTime iso={ev.ts} />
-                      </div>
+                      <div class="list-card__time">{formatDateTime(ev.ts)}</div>
                     </div>
                     <div class="list-card__right">
                       <div class="list-card__badges">
@@ -547,15 +556,13 @@ export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
                     </div>
                   </div>
 
-                  <div class="list-card__metrics num">
+                  <div class="list-card__metrics">
+                    <span>
+                      <RelativeTime iso={ev.ts} />
+                    </span>
                     {ev.prev_state && (
                       <span>
-                        State {ev.prev_state} → {ev.state}
-                      </span>
-                    )}
-                    {hasCoords && ev.lat !== null && ev.lon !== null && (
-                      <span>
-                        {ev.lat.toFixed(4)}, {ev.lon.toFixed(4)}
+                        {ev.prev_state} → {ev.state}
                       </span>
                     )}
                   </div>

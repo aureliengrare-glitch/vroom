@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Telemetry config (`telemetry/scripts/push_telemetry_config.py`)** — keeps all 66 existing fields, adds `MilesSinceReset` and `SelfDrivingMilesSinceReset` (`600 s`, `minimum_delta: 1` mile), sets `SentryMode` to `10 s` (emits on change only) for prompt Aware/Panic capture, and adds `minimum_delta: 0.1` kWh on `EnergyRemaining` (68 fields total). **Deploy note:** push the updated telemetry config to your vehicle and restart the ingestor to start recording assisted-driving km, parking drain, and Sentry events.
+- **Telemetry config (`telemetry/scripts/push_telemetry_config.py`)** — keeps all 66 existing fields, adds `MilesSinceReset` and `SelfDrivingMilesSinceReset` (`60 s`, `minimum_delta: 0.5` miles — counters only change while driving, at most ~1 signal/min per field while driving and zero while parked), sets `SentryMode` to `10 s` (emits on change only) for prompt Aware/Panic capture, and adds `minimum_delta: 0.1` kWh on `EnergyRemaining` (68 fields total). **Deploy note:** push the updated telemetry config to your vehicle and restart the ingestor to start recording assisted-driving km, parking drain, and Sentry events.
 - **Activity navigation** — the **Trips** tab now includes an iOS segmented control (**Drives** | **Parking** | **Sentry**) with dedicated SPA deep-link routes (`/trips`, `/parking`, `/sentry`) while keeping the 5-tab bottom bar intact.
 - **Service worker** — precache namespace bumped to `shell-v4-*` with `push` and `notificationclick` handlers while preserving the strict pass-through for `/api/*`, `/auth/*`, and `/healthz`.
 

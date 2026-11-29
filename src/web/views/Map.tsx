@@ -1,30 +1,102 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { haversineM, isAtHome } from '../../shared/charging.ts';
 import { parseLatest } from '../../shared/signals.ts';
-import type { LatestResponse, SentryEvent } from '../../shared/upstream-types.ts';
+import type { LatestResponse, ParkingSession, SentryEvent } from '../../shared/upstream-types.ts';
 import { apiGet } from '../api.ts';
 import { HapticButton } from '../components/Haptic.tsx';
 import { Badge, ErrorState, RefreshButton, RelativeTime } from '../components/Ui.tsx';
 import { formatDateTime, formatNumber } from '../lib/format.ts';
 import { DARK_STYLE_URL, DEFAULT_CENTER, DEFAULT_ZOOM } from '../lib/map.ts';
 import maplibregl, { markerElement } from '../lib/maplibre.ts';
+import { useSettings } from '../lib/settings-context.tsx';
 import { usePolling } from '../lib/use-polling.ts';
 import { navigate, ROUTES, useLocationSearch } from '../router.ts';
 
 const POLL_MS = 30_000;
 const CAR_ZOOM = 15;
+/** Distance within which a Sentry pin is offset from the car marker so both remain visible. */
+const CAR_OVERLAP_M = 35;
+/** Frame nearby Sentry pins together with the car on initial load (same city / metro area). */
+const NEARBY_SENTRY_FRAME_M = 15_000;
 
 interface MapBundle {
   latest: LatestResponse;
   sentry: SentryEvent[];
+  parking: ParkingSession[];
+}
+
+interface SentryCluster {
+  key: string;
+  lat: number;
+  lon: number;
+  events: SentryEvent[];
+  hasPanic: boolean;
+  primary: SentryEvent;
 }
 
 async function fetchMapBundle(signal: AbortSignal): Promise<MapBundle> {
   const latest = await apiGet('latest', {}, signal);
-  const sentryRes = await apiGet('sentry', { limit: 100 }, signal).catch(() => ({ vin: '', events: [] }));
-  return { latest, sentry: sentryRes.events };
+  const [sentryRes, parkingRes] = await Promise.all([
+    apiGet('sentry', { limit: 100 }, signal).catch(() => ({ vin: '', events: [] })),
+    apiGet('parking', { limit: 100 }, signal).catch(() => ({ vin: '', sessions: [] })),
+  ]);
+  return { latest, sentry: sentryRes.events, parking: parkingRes.sessions };
+}
+
+function clusterSentryEvents(events: readonly SentryEvent[]): SentryCluster[] {
+  const map = new Map<string, SentryEvent[]>();
+  for (const ev of events) {
+    if (ev.lat === null || ev.lon === null) continue;
+    const key = `${ev.lat.toFixed(4)},${ev.lon.toFixed(4)}`;
+    const list = map.get(key);
+    if (list) list.push(ev);
+    else map.set(key, [ev]);
+  }
+  const clusters: SentryCluster[] = [];
+  for (const [key, list] of map) {
+    const first = list[0];
+    if (!first || first.lat === null || first.lon === null) continue;
+    const hasPanic = list.some((e) => e.kind === 'panic');
+    const primary = list.find((e) => e.kind === 'panic') ?? first;
+    clusters.push({ key, lat: first.lat, lon: first.lon, events: list, hasPanic, primary });
+  }
+  return clusters;
+}
+
+function buildSentryPinElement(cluster: SentryCluster, selected: boolean): HTMLDivElement {
+  const cls = [
+    'sentry-marker',
+    cluster.hasPanic ? 'sentry-marker--panic' : 'sentry-marker--aware',
+    selected ? 'sentry-marker--selected' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const root = document.createElement('div');
+  root.className = cls;
+  root.setAttribute('role', 'button');
+  root.setAttribute(
+    'aria-label',
+    `Sentry ${cluster.hasPanic ? 'panic' : 'aware'} (${cluster.events.length} event${cluster.events.length === 1 ? '' : 's'})`,
+  );
+
+  const halo = document.createElement('span');
+  halo.className = 'sentry-marker__halo';
+  root.appendChild(halo);
+
+  const dot = document.createElement('span');
+  dot.className = 'sentry-marker__dot';
+  dot.textContent = cluster.events.length > 1 ? String(cluster.events.length) : '!';
+  root.appendChild(dot);
+
+  return root;
+}
+
+function prefersReducedMotion(): boolean {
+  return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
 export function MapView() {
+  const { settings } = useSettings();
   const search = useLocationSearch();
   const { data, error, loading, refresh } = usePolling(fetchMapBundle, POLL_MS);
   const status = useMemo(
@@ -35,6 +107,12 @@ export function MapView() {
     () => (data?.sentry ?? []).filter((e) => e.lat !== null && e.lon !== null),
     [data?.sentry],
   );
+  const sentryClusters = useMemo(() => clusterSentryEvents(sentryEvents), [sentryEvents]);
+  const parkingById = useMemo(() => {
+    const m = new Map<number, ParkingSession>();
+    for (const p of data?.parking ?? []) m.set(p.id, p);
+    return m;
+  }, [data?.parking]);
 
   const deepLinkSentryId = useMemo(() => {
     const raw = new URLSearchParams(search).get('sentry');
@@ -50,8 +128,24 @@ export function MapView() {
   const markerRef = useRef<maplibregl.Marker | null>(null);
   const sentryMarkersRef = useRef<maplibregl.Marker[]>([]);
   const centeredOnceRef = useRef(false);
+  const handledDeepLinkRef = useRef<number | null>(null);
 
   const pos = status?.location?.value ?? null;
+
+  const selectedClusterCount = useMemo(() => {
+    if (!selectedSentry || selectedSentry.lat === null || selectedSentry.lon === null) return 1;
+    const key = `${selectedSentry.lat.toFixed(4)},${selectedSentry.lon.toFixed(4)}`;
+    return sentryClusters.find((c) => c.key === key)?.events.length ?? 1;
+  }, [selectedSentry, sentryClusters]);
+
+  const selectedPlaceName = useMemo(() => {
+    if (!selectedSentry) return null;
+    if (isAtHome(selectedSentry.lat, selectedSentry.lon, settings)) return 'Home';
+    if (selectedSentry.parking_session_id) {
+      return parkingById.get(selectedSentry.parking_session_id)?.place_name ?? null;
+    }
+    return null;
+  }, [selectedSentry, parkingById, settings]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -87,9 +181,11 @@ export function MapView() {
       mapRef.current = null;
       markerRef.current = null;
       centeredOnceRef.current = false;
+      handledDeepLinkRef.current = null;
     };
   }, []);
 
+  // Place/update live car marker and perform initial camera framing (car + nearby Sentry pins).
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !pos) return;
@@ -106,53 +202,73 @@ export function MapView() {
     }
 
     if (!centeredOnceRef.current && deepLinkSentryId === null) {
-      map.jumpTo({ center: lngLat, zoom: CAR_ZOOM });
+      const nearby = showSentry
+        ? sentryClusters.filter((c) => haversineM(pos.lat, pos.lon, c.lat, c.lon) <= NEARBY_SENTRY_FRAME_M)
+        : [];
+      const distinctAway = nearby.filter((c) => haversineM(pos.lat, pos.lon, c.lat, c.lon) > CAR_OVERLAP_M);
+      if (distinctAway.length > 0) {
+        const bounds = new maplibregl.LngLatBounds().extend(lngLat);
+        for (const c of nearby) bounds.extend([c.lon, c.lat]);
+        const camera = map.cameraForBounds(bounds, {
+          padding: { top: 96, bottom: 168, left: 56, right: 56 },
+          maxZoom: CAR_ZOOM,
+        });
+        if (camera) map.jumpTo(camera);
+        else map.jumpTo({ center: lngLat, zoom: CAR_ZOOM });
+      } else {
+        map.jumpTo({ center: lngLat, zoom: CAR_ZOOM });
+      }
       centeredOnceRef.current = true;
     }
-  }, [pos, deepLinkSentryId]);
+  }, [pos, deepLinkSentryId, sentryClusters, showSentry]);
 
-  // Render Sentry event markers on the map
+  // Render clustered Sentry event pins above tiles & car marker (with offset when overlapping car).
   useEffect(() => {
     const map = mapRef.current;
     for (const m of sentryMarkersRef.current) m.remove();
     sentryMarkersRef.current = [];
     if (!map || !showSentry) return;
 
-    for (const ev of sentryEvents) {
-      if (ev.lat === null || ev.lon === null) continue;
-      const isSelected = selectedSentry?.id === ev.id;
-      const cls = [
-        'sentry-marker',
-        ev.kind === 'panic' ? 'sentry-marker--panic' : 'sentry-marker--aware',
-        isSelected ? 'sentry-marker--selected' : '',
-      ]
-        .filter(Boolean)
-        .join(' ');
-      const el = markerElement(cls, 'sentry-marker__dot');
-      el.setAttribute('role', 'button');
-      el.setAttribute('aria-label', `Sentry ${ev.kind} event`);
+    for (const cluster of sentryClusters) {
+      const isSelected = Boolean(selectedSentry && cluster.events.some((e) => e.id === selectedSentry.id));
+      const overlapsCar = Boolean(pos && haversineM(pos.lat, pos.lon, cluster.lat, cluster.lon) <= CAR_OVERLAP_M);
+      const el = buildSentryPinElement(cluster, isSelected);
       el.addEventListener('click', (e) => {
         e.stopPropagation();
-        setSelectedSentry(ev);
-        if (ev.lat !== null && ev.lon !== null) {
-          map.easeTo({ center: [ev.lon, ev.lat], zoom: Math.max(map.getZoom(), CAR_ZOOM) });
-        }
+        setSelectedSentry(cluster.primary);
+        map.easeTo({
+          center: [cluster.lon, cluster.lat],
+          zoom: Math.max(map.getZoom(), CAR_ZOOM),
+          duration: prefersReducedMotion() ? 0 : 350,
+        });
       });
-      const marker = new maplibregl.Marker({ element: el }).setLngLat([ev.lon, ev.lat]).addTo(map);
+      const marker = new maplibregl.Marker({
+        element: el,
+        offset: overlapsCar ? [24, -20] : [0, 0],
+      })
+        .setLngLat([cluster.lon, cluster.lat])
+        .addTo(map);
       sentryMarkersRef.current.push(marker);
     }
-  }, [sentryEvents, showSentry, selectedSentry]);
+  }, [sentryClusters, showSentry, selectedSentry, pos]);
 
-  // Focus deep-linked Sentry event (?sentry=<id>)
+  // Fly to and highlight deep-linked Sentry event (?sentry=<id>).
   useEffect(() => {
     if (deepLinkSentryId === null || sentryEvents.length === 0) return;
+    if (handledDeepLinkRef.current === deepLinkSentryId) return;
     const match = sentryEvents.find((e) => e.id === deepLinkSentryId);
     if (!match || match.lat === null || match.lon === null) return;
     setShowSentry(true);
     setSelectedSentry(match);
+    handledDeepLinkRef.current = deepLinkSentryId;
     const map = mapRef.current;
     if (map) {
-      map.easeTo({ center: [match.lon, match.lat], zoom: Math.max(map.getZoom(), CAR_ZOOM) });
+      const target: [number, number] = [match.lon, match.lat];
+      if (!centeredOnceRef.current || prefersReducedMotion()) {
+        map.jumpTo({ center: target, zoom: CAR_ZOOM });
+      } else {
+        map.flyTo({ center: target, zoom: Math.max(map.getZoom(), CAR_ZOOM), duration: 450 });
+      }
       centeredOnceRef.current = true;
     }
   }, [deepLinkSentryId, sentryEvents]);
@@ -162,9 +278,13 @@ export function MapView() {
     if (!map) return;
     setSelectedSentry(null);
     if (pos) {
-      map.easeTo({ center: [pos.lon, pos.lat], zoom: Math.max(map.getZoom(), CAR_ZOOM) });
+      map.easeTo({
+        center: [pos.lon, pos.lat],
+        zoom: Math.max(map.getZoom(), CAR_ZOOM),
+        duration: prefersReducedMotion() ? 0 : 350,
+      });
     } else {
-      map.easeTo({ center: DEFAULT_CENTER, zoom: DEFAULT_ZOOM });
+      map.easeTo({ center: DEFAULT_CENTER, zoom: DEFAULT_ZOOM, duration: prefersReducedMotion() ? 0 : 350 });
     }
   };
 
@@ -200,14 +320,11 @@ export function MapView() {
               <Badge tone={selectedSentry.kind === 'panic' ? 'danger' : 'warn'}>
                 {selectedSentry.kind === 'panic' ? 'Sentry Panic' : 'Sentry Aware'}
               </Badge>
-              <strong>{formatDateTime(selectedSentry.ts)}</strong>
+              <strong>{selectedPlaceName ?? formatDateTime(selectedSentry.ts)}</strong>
+              {selectedClusterCount > 1 && <Badge tone="neutral">{selectedClusterCount} events</Badge>}
             </div>
             <div class="map-card__sub">
-              {selectedSentry.lat !== null && selectedSentry.lon !== null && (
-                <span class="num">
-                  {selectedSentry.lat.toFixed(5)}, {selectedSentry.lon.toFixed(5)}
-                </span>
-              )}
+              <span>{formatDateTime(selectedSentry.ts)}</span>
               <span>·</span>
               <RelativeTime iso={selectedSentry.ts} />
             </div>

@@ -133,10 +133,11 @@ def build_fields() -> dict[str, dict]:
         # Name given to the car in the Tesla app (shown in the dashboard header).
         "VehicleName": interval(3600),
         # --- Assisted driving (v0.4.0+, fields 258-259, firmware 2025.44.25.5+, HW4).
-        # Long interval + 1 mile minimum_delta: only needed at trip boundaries; UI hides the
-        # feature completely if the vehicle never streams these fields. ---
-        "MilesSinceReset": {"interval_seconds": 600, "minimum_delta": 1},
-        "SelfDrivingMilesSinceReset": {"interval_seconds": 600, "minimum_delta": 1},
+        # Counters only change while driving (at most ~1 signal/min per field while driving,
+        # zero while parked). 60 s + 0.5 mi delta avoids stale end-of-trip values on short drives;
+        # the UI hides the feature completely if the vehicle never streams these fields. ---
+        "MilesSinceReset": {"interval_seconds": 60, "minimum_delta": 0.5},
+        "SelfDrivingMilesSinceReset": {"interval_seconds": 60, "minimum_delta": 0.5},
     }
 
 

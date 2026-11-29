@@ -1888,6 +1888,7 @@ body {
 .car-marker {
   width: 16px;
   height: 16px;
+  z-index: 2;
 }
 
 .car-marker__halo {
@@ -2002,17 +2003,46 @@ body {
 }
 
 .sentry-marker {
-  width: 18px;
-  height: 18px;
+  width: 26px;
+  height: 26px;
+  z-index: 4;
   cursor: pointer;
+}
+
+.sentry-marker__halo {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 40px;
+  height: 40px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.sentry-marker--aware .sentry-marker__halo {
+  background: rgba(255, 159, 10, 0.24);
+  border: 1px solid rgba(255, 159, 10, 0.55);
+}
+
+.sentry-marker--panic .sentry-marker__halo {
+  background: rgba(255, 69, 58, 0.28);
+  border: 1px solid rgba(255, 69, 58, 0.65);
 }
 
 .sentry-marker__dot {
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  border: 2px solid #fff;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+  border: 2.5px solid #fff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 800;
+  line-height: 1;
 }
 
 .sentry-marker--aware .sentry-marker__dot {
@@ -2023,8 +2053,22 @@ body {
   background: var(--danger);
 }
 
+.sentry-marker--selected {
+  z-index: 6;
+}
+
 .sentry-marker--selected .sentry-marker__dot {
-  transform: scale(1.25);
+  transform: scale(1.22);
+  box-shadow:
+    0 0 0 4px rgba(255, 255, 255, 0.4),
+    0 3px 10px rgba(0, 0, 0, 0.65);
+}
+
+.mini-map__caption {
+  padding: 6px 12px 2px;
+  font-size: 0.74rem;
+  color: var(--muted);
+  text-align: right;
 }
 
 /* Notifications section in Settings */

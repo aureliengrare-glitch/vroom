@@ -972,8 +972,47 @@ class IngestorTest(unittest.TestCase):
         self.assertEqual(len(fields), 68)
         self.assertEqual(fields["SentryMode"], {"interval_seconds": 10})
         self.assertEqual(fields["EnergyRemaining"], {"interval_seconds": 120, "minimum_delta": 0.1})
-        self.assertEqual(fields["MilesSinceReset"], {"interval_seconds": 600, "minimum_delta": 1})
-        self.assertEqual(fields["SelfDrivingMilesSinceReset"], {"interval_seconds": 600, "minimum_delta": 1})
+        self.assertEqual(fields["MilesSinceReset"], {"interval_seconds": 60, "minimum_delta": 0.5})
+        self.assertEqual(fields["SelfDrivingMilesSinceReset"], {"interval_seconds": 60, "minimum_delta": 0.5})
+
+    def test_assisted_driving_no_samples_stays_null_and_late_sample_finalizes_closed_trip(self) -> None:
+        # Prior baseline values exist before the trip starts
+        self.store_at("Odometer", 2000.0, minutes(0))
+        self.store_at("MilesSinceReset", 400.0, minutes(0))
+        self.store_at("SelfDrivingMilesSinceReset", 250.0, minutes(0))
+
+        # Short 4-minute trip closes with NO MilesSinceReset / SelfDrivingMilesSinceReset samples during it
+        ingestor.start_trip(VIN, minutes(10))
+        self.store_at("Odometer", 2005.0, minutes(14))
+        ingestor.finish_trip(VIN, minutes(14))
+
+        t_no_sample = self.trip()
+        self.assertIsNone(t_no_sample["assisted_km"])
+        self.assertIsNone(t_no_sample["assisted_pct"])
+        self.assertIsNone(t_no_sample["assisted_reset_detected"])
+
+        # Delayed end-of-trip samples arrive 2 minutes after trip close (within 5-min window)
+        self.store_at("MilesSinceReset", 405.0, minutes(16))
+        self.store_at("SelfDrivingMilesSinceReset", 253.0, minutes(16))
+
+        t_finalized = self.trip()
+        self.assertEqual(t_finalized["id"], t_no_sample["id"])
+        self.assertAlmostEqual(t_finalized["assisted_km"], round(3.0 * ingestor.MILES_TO_KM, 2), places=2)
+        self.assertAlmostEqual(t_finalized["assisted_pct"], 60.0, places=1)
+        self.assertEqual(t_finalized["assisted_reset_detected"], 0)
+
+        # A second short trip closes with no samples, then a late sample arrives > 5 min later -> ignored (stays NULL)
+        ingestor.start_trip(VIN, minutes(30))
+        self.store_at("Odometer", 2009.0, minutes(34))
+        ingestor.finish_trip(VIN, minutes(34))
+        self.assertIsNone(self.trip()["assisted_km"])
+
+        self.store_at("MilesSinceReset", 409.0, minutes(41))  # 7 min after ended_at (> 5 min window)
+        self.store_at("SelfDrivingMilesSinceReset", 256.0, minutes(41))
+        t_too_late = self.trip()
+        self.assertIsNone(t_too_late["assisted_km"])
+        self.assertIsNone(t_too_late["assisted_pct"])
+        self.assertIsNone(t_too_late["assisted_reset_detected"])
 
 
 if __name__ == "__main__":
