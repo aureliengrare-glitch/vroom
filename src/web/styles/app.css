@@ -901,3 +901,11 @@ body {
 .trip-marker--end {
   background: var(--accent);
 }
+
+/* Discreet build version on the Stats screen */
+.app-version {
+  margin: 16px 0 8px;
+  text-align: center;
+  font-size: 0.75rem;
+  color: var(--muted);
+}

@@ -18,6 +18,7 @@ import { mountStatic } from './http/static.ts';
 import type { Logger } from './logger.ts';
 import { proxyRoutes } from './proxy/routes.ts';
 import type { UpstreamClient } from './proxy/upstream.ts';
+import { APP_VERSION } from './version.ts';
 
 /** Everything the app needs, injected so tests can pass fakes (in-memory store, fake upstream, fixed clock). */
 export interface AppDeps {
@@ -49,7 +50,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.use('*', requestLogger(deps.logger));
 
   // Liveness for docker/systemd. Public, reveals nothing about the car or the upstream.
-  app.get('/healthz', (c) => c.json({ ok: true }));
+  app.get('/healthz', (c) => c.json({ ok: true, version: APP_VERSION }));
 
   const now = deps.now ?? Date.now;
   // Auth: no-store on everything, per-IP rate limits (setup polling has its own generous but
