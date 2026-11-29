@@ -74,6 +74,18 @@ def main() -> int:
         "Locked": interval(10),
         "SentryMode": interval(60),
         "Version": interval(3600),
+        # Navigation destination. Invalid (no destination) is reported as a null/invalid value;
+        # the ingestor stores it as empty. Firmware notes:
+        #   DestinationName, DestinationLocation, MinutesToArrival, MilesToArrival: 2024.26+
+        #   ExpectedEnergyPercentAtTripArrival, RouteTrafficMinutesDelay: 2024.44.25 / 2024.45.25+
+        # Not included: RouteLastUpdated (documented as broken), RouteLine (large polyline),
+        # OriginLocation (trips already store start_lat/start_lon), MaxSpeedToReachDestinationMph.
+        "DestinationName": interval(30),
+        "DestinationLocation": interval(30),
+        "MinutesToArrival": interval(30),
+        "MilesToArrival": interval(30),
+        "ExpectedEnergyPercentAtTripArrival": interval(60),
+        "RouteTrafficMinutesDelay": interval(60),
     }
     payload = {
         "vins": [vin],

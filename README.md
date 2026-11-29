@@ -8,9 +8,9 @@ Vroom is a private, single-user dashboard for Tesla vehicles (Model 3, Model Y, 
 
 ## Features
 
-- **Live vehicle status** — battery level and range, charging state, climate, lock and Sentry mode.
+- **Live vehicle status** — battery level and range, charging state, climate, lock and Sentry mode, and the navigation destination while a route is active.
 - **Dark vector map** — the vehicle’s position on a MapLibre GL map with OpenFreeMap tiles; no API key or account needed.
-- **Trip and charge history** — distance, duration and battery used per trip; energy, AC/DC, peak power and state of charge per charging session.
+- **Trip and charge history** — distance, duration, battery used and navigation destination per trip; energy, AC/DC, peak power and state of charge per charging session.
 - **Simple stats** — battery level over time, distance per day and per week.
 - **Passkey sign-in** — WebAuthn / Face ID, no password, with a long-lived session.
 - **Self-hosted and single-user** — one small Node.js server you run yourself, plus the companion Fleet Telemetry stack in [`telemetry/`](telemetry/).

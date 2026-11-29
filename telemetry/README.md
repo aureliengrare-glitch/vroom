@@ -68,6 +68,46 @@ python3 scripts/query_telemetry.py latest
 
 Set a billing limit on the Tesla developer application. If the limit is hit, Tesla may remove telemetry configurations and they are not restored automatically.
 
+Pushing a config changes what the car streams. Review the field list first; nothing in this repository pushes a config on its own.
+
+## Streamed fields
+
+`scripts/push_telemetry_config.py` subscribes the car to these Fleet Telemetry fields (protobuf `Field` names):
+
+| Interval | Fields                                                                                                                                                                    |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 5 s      | `Gear`                                                                                                                                                                    |
+| 10 s     | `Location` (`minimum_delta` 20 m), `VehicleSpeed`, `ChargeState`, `DetailedChargeState`, `Locked`                                                                         |
+| 30 s     | `Soc`, `DCChargingPower`, `FastChargerPresent`, `DestinationName`, `DestinationLocation`, `MinutesToArrival`, `MilesToArrival`                                            |
+| 60 s     | `Odometer`, `BatteryLevel`, `ACChargingPower`, `ACChargingEnergyIn`, `DCChargingEnergyIn`, `SentryMode`, `ExpectedEnergyPercentAtTripArrival`, `RouteTrafficMinutesDelay` |
+| 120 s    | `EstBatteryRange`, `ChargeLimitSoc`, `TimeToFullCharge`, `InsideTemp`, `OutsideTemp`                                                                                      |
+| 3600 s   | `Version`                                                                                                                                                                 |
+
+`DestinationName`, `DestinationLocation`, `MinutesToArrival` and `MilesToArrival` need firmware 2024.26 or later; `ExpectedEnergyPercentAtTripArrival` and `RouteTrafficMinutesDelay` first appeared in 2024.44.25 and 2024.45.25. On older firmware they simply never arrive.
+
+### Navigation destination
+
+The six navigation fields describe the active route. While no destination is set, Tesla reports each of them as **invalid** instead of a typed value: the protobuf `Value` is a oneof whose `invalid` member is set. Over MQTT that arrives as a JSON `null` (current `tesla/fleet-telemetry`) or as `{"invalid": true}` (decoded records). The ingestor:
+
+- stores an invalid or empty datum as "no value" (empty `value_text`, NULL `value_num`) in `telemetry_events` and `vehicle_latest`, so `/latest` never keeps a stale destination or ETA;
+- stores `DestinationLocation.value_text` as compact JSON `{"latitude":..,"longitude":..}`, like `Location`;
+- while a trip is open, copies every **valid** `DestinationName` and `DestinationLocation` to the trip's `dest_name`, `dest_lat` and `dest_lon`. A later invalid value does not overwrite them, so the trip keeps the last destination that was actually set; a new valid destination replaces it.
+
+Not streamed on purpose: `RouteLastUpdated` (documented by Tesla as broken and returning no data), `RouteLine` (a large base64 polyline, not needed to show a destination), `OriginLocation` (trips already store `start_lat`/`start_lon`) and `MaxSpeedToReachDestinationMph` (firmware 2026.32 or later).
+
+`dest_name`, `dest_lat` and `dest_lon` are nullable columns added after the first schema. At startup the ingestor adds any that an existing database lacks (`ALTER TABLE`, idempotent); older trips are kept and stay NULL.
+
+## Tests
+
+The ingestor has unit tests that use a temporary SQLite file and never connect to MQTT:
+
+```sh
+python3 -m pip install -r telemetry/ingestor/requirements.txt
+python3 -m unittest discover -s telemetry/ingestor -v
+```
+
+CI runs them with the standard-library `unittest` runner on Python 3.12, as in the ingestor image.
+
 ## Read-only API
 
 The ingestor exposes, on `127.0.0.1:8787` by default:

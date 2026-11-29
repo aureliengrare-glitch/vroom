@@ -18,6 +18,9 @@ function makeTrip(startedAt: string, distanceKm: number): Trip {
     start_soc: 80,
     end_soc: 70,
     max_speed_kmh: 90,
+    dest_name: null,
+    dest_lat: null,
+    dest_lon: null,
     status: 'closed',
   };
 }

@@ -14,13 +14,19 @@ export const SIGNAL = {
   dcChargingEnergyIn: 'DCChargingEnergyIn', // kWh
   dcChargingPower: 'DCChargingPower', // kW
   detailedChargeState: 'DetailedChargeState', // "DetailedChargeStateDisconnected" | ...Charging | ...Complete ...
+  destinationLocation: 'DestinationLocation', // value_text JSON {"latitude":..,"longitude":..}, "" when no destination
+  destinationName: 'DestinationName', // text, "" when no destination
+  expectedEnergyPercentAtTripArrival: 'ExpectedEnergyPercentAtTripArrival', // %, absent when no destination
   fastChargerPresent: 'FastChargerPresent', // "True" | "False"
   gear: 'Gear', // "ShiftStateP|R|N|D"
   insideTemp: 'InsideTemp', // °C
   outsideTemp: 'OutsideTemp', // °C
   location: 'Location', // value_text JSON {"latitude":..,"longitude":..}
   locked: 'Locked', // "True" | "False"
+  milesToArrival: 'MilesToArrival', // MILES, absent when no destination
+  minutesToArrival: 'MinutesToArrival', // minutes, absent when no destination
   odometer: 'Odometer', // MILES
+  routeTrafficMinutesDelay: 'RouteTrafficMinutesDelay', // minutes, absent when no destination
   sentryMode: 'SentryMode', // "SentryModeStateOff|Idle|Armed|Aware|Panic|Quiet"
   soc: 'Soc', // %
   timeToFullCharge: 'TimeToFullCharge', // hours, may be empty
@@ -40,6 +46,14 @@ export type ChargeKind = 'AC' | 'DC';
 export interface LatLon {
   lat: number;
   lon: number;
+}
+
+/** Active navigation destination. A null member means that signal was absent or invalid. */
+export interface Destination {
+  /** DestinationName. */
+  name: string | null;
+  /** DestinationLocation. */
+  location: LatLon | null;
 }
 
 /** A parsed value plus the time the ingestor last updated it. */
@@ -76,6 +90,16 @@ export interface LiveStatus {
   odometerKm: Timed<number> | null;
   firmware: Timed<string> | null;
   location: Timed<LatLon> | null;
+  /** Null when not navigating (neither a valid DestinationName nor a valid DestinationLocation). */
+  destination: Destination | null;
+  /** MinutesToArrival. */
+  minutesToArrival: Timed<number> | null;
+  /** MilesToArrival, in km. */
+  distanceToArrivalKm: Timed<number> | null;
+  /** ExpectedEnergyPercentAtTripArrival. */
+  expectedArrivalPercent: Timed<number> | null;
+  /** RouteTrafficMinutesDelay. */
+  trafficDelayMinutes: Timed<number> | null;
   /** Flattened alert names from all alert:* signals. */
   alerts: string[];
   /** Max updated_at over all signals; drives "il y a 2 min". */
@@ -84,6 +108,8 @@ export interface LiveStatus {
 
 const VALID_GEARS = new Set<string>(['P', 'R', 'N', 'D']);
 const VALID_SENTRY = new Set<string>(['Off', 'Idle', 'Armed', 'Aware', 'Panic', 'Quiet']);
+/** value_text kept by an ingestor that stores a Tesla `invalid` Value verbatim, e.g. '{"invalid":true}'. */
+const INVALID_TEXT = /^\{\s*"?invalid"?\s*:\s*(true|false)\s*\}$/i;
 
 function parseBool(row: LatestSignal | undefined): Timed<boolean> | null {
   if (!row) return null;
@@ -96,7 +122,8 @@ function parseBool(row: LatestSignal | undefined): Timed<boolean> | null {
 function parseText(row: LatestSignal | undefined): Timed<string> | null {
   if (!row || typeof row.value_text !== 'string') return null;
   const trimmed = row.value_text.trim();
-  return trimmed === '' ? null : { value: trimmed, updatedAt: row.updated_at };
+  if (trimmed === '' || INVALID_TEXT.test(trimmed)) return null;
+  return { value: trimmed, updatedAt: row.updated_at };
 }
 
 function parseNum(row: LatestSignal | undefined): Timed<number> | null {
@@ -125,6 +152,17 @@ function parseLocation(row: LatestSignal | undefined): Timed<LatLon> | null {
   } catch {
     return null;
   }
+}
+
+/** The destination is present as soon as its name or its coordinates are. */
+function parseDestination(
+  nameRow: LatestSignal | undefined,
+  locationRow: LatestSignal | undefined,
+): Destination | null {
+  const name = parseText(nameRow);
+  const location = parseLocation(locationRow);
+  if (!name && !location) return null;
+  return { name: name?.value ?? null, location: location?.value ?? null };
 }
 
 function parseAlerts(rows: readonly LatestSignal[]): string[] {
@@ -228,6 +266,11 @@ export function parseLatest(vin: string, rows: readonly LatestSignal[]): LiveSta
   const odometerKm = mapTimed(parseNum(byName.get(SIGNAL.odometer)), milesToKm);
   const firmware = parseText(byName.get(SIGNAL.version));
   const location = parseLocation(byName.get(SIGNAL.location));
+  const destination = parseDestination(byName.get(SIGNAL.destinationName), byName.get(SIGNAL.destinationLocation));
+  const minutesToArrival = parseNum(byName.get(SIGNAL.minutesToArrival));
+  const distanceToArrivalKm = mapTimed(parseNum(byName.get(SIGNAL.milesToArrival)), milesToKm);
+  const expectedArrivalPercent = parseNum(byName.get(SIGNAL.expectedEnergyPercentAtTripArrival));
+  const trafficDelayMinutes = parseNum(byName.get(SIGNAL.routeTrafficMinutesDelay));
   const alerts = parseAlerts(rows);
 
   return {
@@ -250,6 +293,11 @@ export function parseLatest(vin: string, rows: readonly LatestSignal[]): LiveSta
     odometerKm,
     firmware,
     location,
+    destination,
+    minutesToArrival,
+    distanceToArrivalKm,
+    expectedArrivalPercent,
+    trafficDelayMinutes,
     alerts,
     lastUpdate,
   };

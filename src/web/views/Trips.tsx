@@ -18,6 +18,10 @@ function TripMiniMap({ trip }: { trip: Trip }) {
     // MapLibre order is [lng, lat].
     const start: [number, number] = [startLon, startLat];
     const end: [number, number] | null = endLat !== null && endLon !== null ? [endLon, endLat] : null;
+    // ?? also covers an ingestor that predates the dest_* columns (undefined).
+    const destLat = trip.dest_lat ?? null;
+    const destLon = trip.dest_lon ?? null;
+    const dest: [number, number] | null = destLat !== null && destLon !== null ? [destLon, destLat] : null;
 
     const map = new maplibregl.Map({
       container: el,
@@ -32,29 +36,39 @@ function TripMiniMap({ trip }: { trip: Trip }) {
 
     if (end) {
       new maplibregl.Marker({ element: markerElement('trip-marker trip-marker--end') }).setLngLat(end).addTo(map);
+    }
+    if (dest) {
+      new maplibregl.Marker({ element: markerElement('trip-marker trip-marker--dest') }).setLngLat(dest).addTo(map);
+    }
+
+    if (end || dest) {
       // Built with extend(): a [[a], [b]] literal is read as [south-west, north-east] and, when
       // the trip runs the other way, "corrected" across the antimeridian into a whole-world bounds.
-      const bounds = new maplibregl.LngLatBounds().extend(start).extend(end);
+      const bounds = new maplibregl.LngLatBounds().extend(start);
+      if (end) bounds.extend(end);
+      if (dest) bounds.extend(dest);
       // Frame the trip instantly (no flyTo) once the style has rendered, and again if the card is resized.
       const frameTrip = () => {
         const camera = map.cameraForBounds(bounds, { padding: 22, maxZoom: 15 });
         if (camera) map.jumpTo(camera);
       };
       map.on('load', () => {
-        map.addSource('trip', {
-          type: 'geojson',
-          data: {
-            type: 'Feature',
-            properties: {},
-            geometry: { type: 'LineString', coordinates: [start, end] },
-          },
-        });
-        map.addLayer({
-          id: 'trip-line',
-          type: 'line',
-          source: 'trip',
-          paint: { 'line-color': '#2ec4b6', 'line-width': 2.5, 'line-opacity': 0.85, 'line-dasharray': [5, 5] },
-        });
+        if (end) {
+          map.addSource('trip', {
+            type: 'geojson',
+            data: {
+              type: 'Feature',
+              properties: {},
+              geometry: { type: 'LineString', coordinates: [start, end] },
+            },
+          });
+          map.addLayer({
+            id: 'trip-line',
+            type: 'line',
+            source: 'trip',
+            paint: { 'line-color': '#2ec4b6', 'line-width': 2.5, 'line-opacity': 0.85, 'line-dasharray': [5, 5] },
+          });
+        }
         frameTrip();
         map.on('resize', frameTrip);
       });
@@ -141,6 +155,7 @@ export function TripsView() {
                         : MISSING}
                     </span>
                     <span>Max speed: {formatNumber(trip.max_speed_kmh, 'km/h', 0)}</span>
+                    {trip.dest_name && <span>Destination: {trip.dest_name}</span>}
                   </div>
                 </button>
                 {isOpen && hasCoords && <TripMiniMap trip={trip} />}
