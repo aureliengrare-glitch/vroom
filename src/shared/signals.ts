@@ -43,7 +43,7 @@ export const SIGNAL = {
   minutesToArrival: 'MinutesToArrival', // minutes, absent when no destination
   moduleTempMax: 'ModuleTempMax', // °C thermistor
   moduleTempMin: 'ModuleTempMin', // °C thermistor
-  nominalFullPackEnergyKwh: 'NominalFullPackEnergyKwh', // kWh; may not be reported by every vehicle/firmware
+  nominalFullPackEnergyKwh: 'NominalFullPackEnergyKwh', // kWh; firmware 2026.32+ (vehicle_data.proto field 263), UI shows empty state if absent
   odometer: 'Odometer', // MILES
   outsideTemp: 'OutsideTemp', // °C
   packCurrent: 'PackCurrent', // A
@@ -54,10 +54,10 @@ export const SIGNAL = {
   rpWindow: 'RpWindow',
   sentryMode: 'SentryMode', // "SentryModeStateOff|Idle|Armed|Aware|Panic|Quiet"
   soc: 'Soc', // %
-  softwareUpdateAvailable: 'SoftwareUpdateAvailable', // "True" | "False"
+  softwareUpdateAvailable: 'SoftwareUpdateAvailable', // "True" | "False"; firmware 2026.32+ (vehicle_data.proto field 266)
   softwareUpdateDownloadPercent: 'SoftwareUpdateDownloadPercentComplete', // %
   softwareUpdateExpectedDurationMinutes: 'SoftwareUpdateExpectedDurationMinutes', // int
-  softwareUpdateInProgress: 'SoftwareUpdateInProgress', // "True" | "False"
+  softwareUpdateInProgress: 'SoftwareUpdateInProgress', // "True" | "False"; firmware 2026.32+ (vehicle_data.proto field 267)
   softwareUpdateInstallPercent: 'SoftwareUpdateInstallationPercentComplete', // %
   softwareUpdateScheduledStart: 'SoftwareUpdateScheduledStartTime', // timestamp (see formatTeslaTimestamp)
   softwareUpdateVersion: 'SoftwareUpdateVersion', // text

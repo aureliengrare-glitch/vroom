@@ -115,9 +115,10 @@ def main() -> int:
         "FastChargerType": interval(60),
         "ChargingCableType": interval(60),
         "EstimatedHoursToChargeTermination": interval(120),
-        # --- Battery health. NominalFullPackEnergyKwh may not be reported by every vehicle/firmware
-        # (the UI shows an empty state when absent). EnergyRemaining is kWh, RatedRange miles,
-        # ModuleTemp* thermistor °C. ---
+        # --- Battery health. NominalFullPackEnergyKwh (field 263) requires firmware 2026.32+
+        # per teslamotors/fleet-telemetry vehicle_data.proto (device client 1.3.0); may not be
+        # reported by older vehicles/firmware (the UI shows an empty state when absent).
+        # EnergyRemaining is kWh, RatedRange miles, ModuleTemp* thermistor °C. ---
         "NominalFullPackEnergyKwh": interval(3600),
         "EnergyRemaining": interval(120),
         "RatedRange": interval(120),
@@ -131,7 +132,9 @@ def main() -> int:
         "ClimateKeeperMode": interval(60),
         "CabinOverheatProtectionMode": interval(120),
         "DefrostMode": interval(120),
-        # --- Software updates. ---
+        # --- Software updates. SoftwareUpdateAvailable (266) and SoftwareUpdateInProgress (267)
+        # require firmware 2026.32+ per vehicle_data.proto (device client 1.3.0); remaining
+        # SoftwareUpdate* fields (216-220) are 2024.44.25/2024.45.25+. UI degrades cleanly if absent. ---
         "SoftwareUpdateAvailable": interval(600),
         "SoftwareUpdateVersion": interval(3600),
         "SoftwareUpdateInProgress": interval(600),

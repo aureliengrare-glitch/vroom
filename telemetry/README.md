@@ -84,11 +84,13 @@ Pushing a config changes what the car streams. Review the field list first; noth
 | 600 s    | `TpmsPressureFl` / `Fr` / `Rl` / `Rr` (`minimum_delta` 0.05 bar), `TpmsSoftWarnings`, `TpmsHardWarnings`, `SoftwareUpdateAvailable`, `SoftwareUpdateInProgress`                                                                                                                                                                                                                                                                    |
 | 3600 s   | `Version`, `VehicleName`, `NominalFullPackEnergyKwh`, `SoftwareUpdateVersion`, `SoftwareUpdateScheduledStartTime`, `SoftwareUpdateExpectedDurationMinutes`                                                                                                                                                                                                                                                                         |
 
-Firmware notes:
+Firmware notes (per `teslamotors/fleet-telemetry` `protos/vehicle_data.proto`):
 
-- `DestinationName`, `DestinationLocation`, `MinutesToArrival` and `MilesToArrival` need firmware `2024.26+`.
-- `ExpectedEnergyPercentAtTripArrival`, `RouteTrafficMinutesDelay`, `DoorState` / `Tpms*Warnings` / `Climate*` / `Hvac*` / `FastChargerType` / `ChargingCableType` / `SoftwareUpdate*` fields need `2024.44.25` / `2024.45.25+`; `ChargerVoltage` and `minimum_delta` need `2024.44.32+`. On firmware older than `2024.44.32`, `DoorState` swaps `PassengerFront` and `DriverRear` (the dashboard accounts for this using `Version`).
-- Some newer fields (such as `NominalFullPackEnergyKwh`, `SoftwareUpdateAvailable` and `SoftwareUpdateInProgress`) may not be reported by every vehicle/firmware; the UI shows an empty state when absent.
+- `DestinationName`, `DestinationLocation`, `MinutesToArrival` and `MilesToArrival` need firmware `2024.26+`; `DetailedChargeState` (field 179) needs `2024.38+`.
+- Fields `180–183` and `185–228` (`ExpectedEnergyPercentAtTripArrival`, `RouteTrafficMinutesDelay`, `ChargePortDoorOpen`, `Tpms*Warnings`, `Climate*`, `Hvac*`, `DefrostMode`, `CabinOverheatProtectionMode`, `FastChargerType`, `ChargingCableType`, `EstimatedHoursToChargeTermination`, `SoftwareUpdateVersion`, `SoftwareUpdate*PercentComplete`, `SoftwareUpdateScheduledStartTime`, `SoftwareUpdateExpectedDurationMinutes`) first appeared in `2024.44.25` / `2024.45.25+`.
+- Field `184` (`ChargerVoltage`), fields `229–238`, and `minimum_delta` first appeared in `2024.44.32` / `2024.45.32+`. On firmware older than `2024.44.32`, `DoorState` swaps `PassengerFront` and `DriverRear` (the dashboard accounts for this using `Version`).
+- For reference from `vehicle_data.proto`: fields `239–257` are `2025.2.6+` (device client `1.0.0`) and fields `258–259` are `2025.44.25.5+` (device client `1.2.0`).
+- Fields `260–269` (`NominalFullPackEnergyKwh` = 263, `SoftwareUpdateAvailable` = 266, `SoftwareUpdateInProgress` = 267) first appeared in `2026.32+` (device client `1.3.0`) per `vehicle_data.proto`; on older vehicles/firmware they simply never arrive and the UI shows an empty state.
 - `VehicleSpeed` is reported in **miles per hour** and `Odometer`, `EstBatteryRange`, `RatedRange` and `MilesToArrival` are in **miles**; the ingestor and dashboard convert them to km / km/h consistently.
 
 ### Vehicle alerts (`alerts` record type)
@@ -108,7 +110,7 @@ The six navigation fields describe the active route. While no destination is set
 - stores `DestinationLocation.value_text` as compact JSON `{"latitude":..,"longitude":..}`, like `Location`;
 - while a trip is open, copies every **valid** `DestinationName` and `DestinationLocation` to the trip's `dest_name`, `dest_lat` and `dest_lon`. A later invalid value does not overwrite them, so the trip keeps the last destination that was actually set; a new valid destination replaces it.
 
-Not streamed on purpose: `RouteLastUpdated` (documented by Tesla as broken and returning no data), `RouteLine` (a large base64 polyline, not needed to show a destination), `OriginLocation` (trips already store `start_lat`/`start_lon`), `TpmsLastSeenPressureTime*` (extra signal volume not needed since `vehicle_latest.updated_at` tracks freshness) and `MaxSpeedToReachDestinationMph` (may not be reported by every vehicle/firmware).
+Not streamed on purpose: `RouteLastUpdated` (documented by Tesla as broken and returning no data), `RouteLine` (a large base64 polyline, not needed to show a destination), `OriginLocation` (trips already store `start_lat`/`start_lon`), `TpmsLastSeenPressureTime*` (extra signal volume not needed since `vehicle_latest.updated_at` tracks freshness) and `MaxSpeedToReachDestinationMph` (field 265, firmware `2026.32+` per `vehicle_data.proto`).
 
 ### Schema migrations
 
