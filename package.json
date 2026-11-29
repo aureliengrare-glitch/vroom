@@ -2,7 +2,7 @@
   "name": "vroom",
   "version": "0.1.0",
   "private": true,
-  "description": "Vroom is a private single-user PWA dashboard for a personal vehicle, backed by a local read-only telemetry API.",
+  "description": "Vroom is a private single-user PWA dashboard for Tesla vehicles, backed by the official Tesla Fleet API and a local telemetry API.",
   "type": "module",
   "engines": {
     "node": ">=24"

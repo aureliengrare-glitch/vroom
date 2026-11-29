@@ -1,8 +1,10 @@
 # Vroom
 
-Vroom is a private, single-user PWA dashboard for following a personal vehicle: live status, a map, trips, charges and simple stats. A small Node.js server (Hono + `node:sqlite`) authenticates the owner with a passkey (WebAuthn / Face ID) and proxies a fixed set of read-only queries to a local telemetry API.
+Self-hosted PWA dashboard for Tesla vehicles.
 
-It is compatible with Tesla vehicles through the official [Tesla Fleet API](https://developer.tesla.com/docs/fleet-api) and [Fleet Telemetry](https://developer.tesla.com/docs/fleet-api/fleet-telemetry). **Vroom is not affiliated with, endorsed by, or sponsored by Tesla, Inc.** Each person who deploys it must create and register **their own** Tesla developer application, host their own public key, pair their own virtual key, and **pay their own Fleet API usage**. Tesla’s $10/month personal-use discount may cover light streaming; see Tesla’s current billing docs and set a billing limit.
+Vroom is a private, single-user dashboard for Tesla vehicles (Model 3, Model Y, Model S, Model X, and Cybertruck). It shows live status, a map, trips, charging sessions and simple stats, using the official [Tesla Fleet API](https://developer.tesla.com/docs/fleet-api) and [Fleet Telemetry](https://developer.tesla.com/docs/fleet-api/fleet-telemetry). It does not work with other car brands. A small Node.js server (Hono + `node:sqlite`) authenticates the owner with a passkey (WebAuthn / Face ID) and proxies a fixed set of read-only queries to a local telemetry API.
+
+**Vroom is an independent project, not affiliated with or endorsed by Tesla, Inc. Tesla is a trademark of Tesla, Inc.** Each person who deploys it must create and register **their own** Tesla developer application, host their own public key, pair their own virtual key, and **pay their own Fleet API usage**. Tesla’s $10/month personal-use discount may cover light streaming; see Tesla’s current billing docs and set a billing limit.
 
 ## Features
 
@@ -27,7 +29,7 @@ It is compatible with Tesla vehicles through the official [Tesla Fleet API](http
   <img src="docs/screenshots/login.png" alt="Sign in: passkey sign-in screen" width="160">
 </p>
 
-<p align="center"><sub>Screenshots show the built-in mock/demo data, not a real vehicle.</sub></p>
+<p align="center"><sub>Screenshots show the built-in mock/demo data, not a real Tesla.</sub></p>
 
 ## License
 
@@ -63,7 +65,7 @@ echo <CODE> | npm run approve-setup -- -
 
 3. Return to the browser and confirm the passkey (valid 5 minutes after approval). To test empty trip/charge states, run `MOCK_EMPTY=1 npm run dev:mock`.
 
-## Following a real vehicle
+## Following a real Tesla
 
 The dashboard talks to a **read-only** HTTP API (`UPSTREAM_URL`, default `http://127.0.0.1:8787`) with the routes `/latest`, `/trips`, `/charges`, `/events`, `/stats` and `/health`. This repository also includes a sanitized **telemetry** stack under [`telemetry/`](telemetry/) (official `tesla/fleet-telemetry`, Mosquitto, a Python ingestor, Caddy templates, and helper scripts).
 

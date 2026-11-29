@@ -1,7 +1,7 @@
 {
   "name": "Vroom",
   "short_name": "Vroom",
-  "description": "Private single-user dashboard for a personal vehicle.",
+  "description": "Self-hosted dashboard for Tesla vehicles.",
   "lang": "en",
   "dir": "ltr",
   "start_url": "/",
