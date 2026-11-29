@@ -4,6 +4,31 @@ Vroom is a private, single-user PWA dashboard for following a personal vehicle: 
 
 It is compatible with Tesla vehicles through the official [Tesla Fleet API](https://developer.tesla.com/docs/fleet-api) and [Fleet Telemetry](https://developer.tesla.com/docs/fleet-api/fleet-telemetry). **Vroom is not affiliated with, endorsed by, or sponsored by Tesla, Inc.** Each person who deploys it must create and register **their own** Tesla developer application, host their own public key, pair their own virtual key, and **pay their own Fleet API usage**. Tesla’s $10/month personal-use discount may cover light streaming; see Tesla’s current billing docs and set a billing limit.
 
+## Features
+
+- **Live vehicle status** — battery level and range, charging state, climate, lock and Sentry mode.
+- **Dark vector map** — the vehicle’s position on a MapLibre GL map with OpenFreeMap tiles; no API key or account needed.
+- **Trip and charge history** — distance, duration and battery used per trip; energy, AC/DC, peak power and state of charge per charging session.
+- **Simple stats** — battery level over time, distance per day and per week.
+- **Passkey sign-in** — WebAuthn / Face ID, no password, with a long-lived session.
+- **Self-hosted and single-user** — one small Node.js server you run yourself, plus the companion Fleet Telemetry stack in [`telemetry/`](telemetry/).
+
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/status.png" alt="Status: battery, range, climate, lock and Sentry mode" width="160">
+  <img src="docs/screenshots/map.png" alt="Map: vehicle position on a dark map" width="160">
+  <img src="docs/screenshots/trips.png" alt="Trips: recent trips with distance, duration and battery used" width="160">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/charges.png" alt="Charges: charging sessions with energy added and peak power" width="160">
+  <img src="docs/screenshots/stats.png" alt="Stats: battery over time, distance per day and per week" width="160">
+  <img src="docs/screenshots/login.png" alt="Sign in: passkey sign-in screen" width="160">
+</p>
+
+<p align="center"><sub>Screenshots show the built-in mock/demo data, not a real vehicle.</sub></p>
+
 ## License
 
 Vroom is released under the [PolyForm Noncommercial License 1.0.0](LICENSE) (see also the `Required Notice` at the top of that file). This is **source-available**, not [OSI](https://opensource.org/osd) open source: you may use, modify and share it for personal and other noncommercial purposes. **Commercial use** (including resale and paid hosting) requires a separate license from the copyright holder.
