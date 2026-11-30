@@ -17,6 +17,10 @@ Single-user, a single Tesla. A local ingestor (the companion stack in `telemetry
 
 Non-goals: multiple users, commands to the car, offline telemetry caching.
 
+### v0.5.1 additions
+
+- **Trips header Filters control**: the Drives filter entry point is a header icon button beside Refresh (hidden on Parking/Sentry). Quick presets live at the top of the filter sheet; the list no longer reserves a standing chip row.
+
 ### v0.5.0 additions
 
 - **Client-side Trips filters & offline country (`src/web/lib/trip-filters.ts`, `src/web/lib/country.ts`)**: Drives on `/trips` fetch up to `limit=1000` from `/api/trips` and filter/sort entirely in the browser with URL query-parameter persistence. Country lookup runs 100% offline via bundled boundaries from `@rapideditor/country-coder` (ISC license) on `start_lat/lon` and `end_lat/lon` only — no external geocoder, no network call with coordinates, and no CSP `connect-src` change.

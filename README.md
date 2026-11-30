@@ -27,7 +27,7 @@ Vroom is a private, single-user dashboard for **Tesla vehicles only** (Model 3, 
   <img src="docs/screenshots/car.png" alt="Car: live status pill, battery hero, security, climate, tires, battery, and software cards" width="160">
   <img src="docs/screenshots/car-tires.png" alt="Car Tires sheet: top-down tire pressure diagram and per-corner bar readings" width="160">
   <img src="docs/screenshots/map.png" alt="Map: live vehicle position and Sentry event markers on a dark vector map" width="160">
-  <img src="docs/screenshots/trips.png" alt="Trips: recent drives with quick filter chips, filters sheet, distance, energy, Wh/km efficiency, assisted-driving share, and destination" width="160">
+  <img src="docs/screenshots/trips.png" alt="Trips: recent drives with a header Filters button, distance, energy, Wh/km efficiency, assisted-driving share, and destination" width="160">
 </p>
 
 <p align="center">

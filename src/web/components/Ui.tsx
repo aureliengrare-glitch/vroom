@@ -147,6 +147,49 @@ export function SettingsButton({ onClick }: { onClick: () => void }) {
   );
 }
 
+export function FiltersButton({
+  onClick,
+  count = 0,
+  expanded = false,
+}: {
+  onClick: () => void;
+  count?: number;
+  expanded?: boolean;
+}) {
+  const label = count > 0 ? `Filters, ${count} active` : 'Filters';
+  return (
+    <HapticButton
+      class={count > 0 ? 'icon-btn icon-btn--active' : 'icon-btn'}
+      onClick={onClick}
+      aria-label={label}
+      title="Filters"
+      aria-haspopup="dialog"
+      aria-expanded={expanded}
+    >
+      <svg
+        width="18"
+        height="18"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <line x1="4" y1="6" x2="20" y2="6" />
+        <line x1="7" y1="12" x2="17" y2="12" />
+        <line x1="10" y1="18" x2="14" y2="18" />
+      </svg>
+      {count > 0 && (
+        <span class="icon-btn__badge num" aria-hidden="true">
+          {count}
+        </span>
+      )}
+    </HapticButton>
+  );
+}
+
 export function ChevronRight() {
   return (
     <svg

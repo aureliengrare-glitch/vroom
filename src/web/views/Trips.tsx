@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { hasHome, isAtHome } from '../../shared/charging.ts';
+import { isAtHome } from '../../shared/charging.ts';
 import type { ParkingCause, ParkingSession, SentryEvent, SentryEventKind, Trip } from '../../shared/upstream-types.ts';
 import { apiGet } from '../api.ts';
 import { HapticButton } from '../components/Haptic.tsx';
@@ -10,6 +10,7 @@ import {
   type BadgeTone,
   EmptyState,
   ErrorState,
+  FiltersButton,
   RefreshButton,
   RelativeTime,
   SegmentedControl,
@@ -32,7 +33,6 @@ import maplibregl, { markerElement } from '../lib/maplibre.ts';
 import { useSettings } from '../lib/settings-context.tsx';
 import {
   activeFilterCount,
-  buildActiveFilterChips,
   DEFAULT_TRIP_FILTERS,
   filterAndSortTrips,
   hasActiveFilters,
@@ -214,26 +214,6 @@ async function fetchActivityBundle(signal: AbortSignal): Promise<ActivityBundle>
   };
 }
 
-function FilterIcon() {
-  return (
-    <svg
-      width="15"
-      height="15"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="2.1"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      aria-hidden="true"
-    >
-      <line x1="4" y1="6" x2="20" y2="6" />
-      <line x1="7" y1="12" x2="17" y2="12" />
-      <line x1="10" y1="18" x2="14" y2="18" />
-    </svg>
-  );
-}
-
 export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
   const { settings } = useSettings();
   const search = useLocationSearch();
@@ -269,7 +249,6 @@ export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
   const parking = data?.parking ?? [];
   const sentryEvents = data?.sentry ?? [];
   const showAssisted = useMemo(() => hasAnyAssistedDriving(trips), [trips]);
-  const homeConfigured = hasHome(settings);
 
   const filters = useMemo(
     () => (segment === 'drives' ? parseTripFilters(search) : DEFAULT_TRIP_FILTERS),
@@ -281,8 +260,8 @@ export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
     [segment, trips, filters, settings, countryIndex],
   );
   const filterCount = useMemo(() => activeFilterCount(filters), [filters]);
-  const activeChips = useMemo(() => buildActiveFilterChips(filters), [filters]);
   const filtersActive = hasActiveFilters(filters);
+  const canClearFilters = filtersActive || filters.sort !== 'newest';
 
   const updateFilters = (next: TripFilters) => {
     const qs = serializeTripFilters(next, segment === 'drives' ? search : '');
@@ -343,11 +322,32 @@ export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
     <PullToRefresh onRefresh={refresh} refreshing={loading && Boolean(data)}>
       <div class="view view--enter">
         <header class="view-header">
-          <div>
+          <div class="view-header__main">
             <h1>{title}</h1>
-            <div class="view-subtitle num">{subtitle}</div>
+            <div class="view-subtitle num">
+              <span>{subtitle}</span>
+              {segment === 'drives' && canClearFilters && (
+                <>
+                  <span class="view-subtitle__dot" aria-hidden="true">
+                    ·
+                  </span>
+                  <HapticButton
+                    class="link-btn"
+                    onClick={() => updateFilters(DEFAULT_TRIP_FILTERS)}
+                    aria-label="Clear filters"
+                  >
+                    Clear
+                  </HapticButton>
+                </>
+              )}
+            </div>
           </div>
-          <RefreshButton onClick={refresh} spinning={loading} />
+          <div class="header-actions">
+            {segment === 'drives' && (
+              <FiltersButton onClick={() => setFiltersOpen(true)} count={filterCount} expanded={filtersOpen} />
+            )}
+            <RefreshButton onClick={refresh} spinning={loading} />
+          </div>
         </header>
 
         <div class="activity-toolbar stack-sm">
@@ -357,97 +357,6 @@ export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
             onChange={(next) => navigate(routeForSegment(next), true)}
             ariaLabel="Activity section"
           />
-
-          {segment === 'drives' && data && trips.length > 0 && (
-            <>
-              <div class="filter-bar" role="toolbar" aria-label="Quick trip filters">
-                <HapticButton
-                  class={filters.range === '7d' ? 'chip-btn filter-chip filter-chip--active' : 'chip-btn filter-chip'}
-                  aria-pressed={filters.range === '7d'}
-                  onClick={() =>
-                    updateFilters({
-                      ...filters,
-                      range: filters.range === '7d' ? null : '7d',
-                      from: null,
-                      to: null,
-                    })
-                  }
-                >
-                  7 days
-                </HapticButton>
-                <HapticButton
-                  class={filters.range === '30d' ? 'chip-btn filter-chip filter-chip--active' : 'chip-btn filter-chip'}
-                  aria-pressed={filters.range === '30d'}
-                  onClick={() =>
-                    updateFilters({
-                      ...filters,
-                      range: filters.range === '30d' ? null : '30d',
-                      from: null,
-                      to: null,
-                    })
-                  }
-                >
-                  30 days
-                </HapticButton>
-                {homeConfigured && (
-                  <HapticButton
-                    class={
-                      filters.place === 'home_any' ? 'chip-btn filter-chip filter-chip--active' : 'chip-btn filter-chip'
-                    }
-                    aria-pressed={filters.place === 'home_any'}
-                    onClick={() =>
-                      updateFilters({
-                        ...filters,
-                        place: filters.place === 'home_any' ? null : 'home_any',
-                      })
-                    }
-                  >
-                    Home
-                  </HapticButton>
-                )}
-                <HapticButton
-                  class={
-                    filterCount > 0 || filters.sort !== 'newest'
-                      ? 'chip-btn filter-chip filter-chip--active'
-                      : 'chip-btn filter-chip'
-                  }
-                  aria-haspopup="dialog"
-                  aria-expanded={filtersOpen}
-                  onClick={() => setFiltersOpen(true)}
-                >
-                  <FilterIcon />
-                  <span>Filters</span>
-                  {filterCount > 0 && <span class="filter-chip__badge num">{filterCount}</span>}
-                </HapticButton>
-              </div>
-
-              {activeChips.length > 0 && (
-                <section class="active-filters" aria-label="Active filters">
-                  {activeChips.map((chip) => (
-                    <HapticButton
-                      key={chip.key}
-                      class="chip-btn active-chip"
-                      aria-label={`Remove ${chip.label} filter`}
-                      onClick={() => updateFilters(chip.clear(filters))}
-                    >
-                      <span>{chip.label}</span>
-                      <span class="active-chip__x" aria-hidden="true">
-                        ×
-                      </span>
-                    </HapticButton>
-                  ))}
-                  {activeChips.length > 1 && (
-                    <HapticButton
-                      class="chip-btn active-chip active-chip--clear"
-                      onClick={() => updateFilters(DEFAULT_TRIP_FILTERS)}
-                    >
-                      Clear all
-                    </HapticButton>
-                  )}
-                </section>
-              )}
-            </>
-          )}
 
           {segment === 'sentry' && data && sentryEvents.length > 0 && (
             <SegmentedControl

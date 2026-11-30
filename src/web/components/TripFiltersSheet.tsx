@@ -212,6 +212,56 @@ export function TripFiltersSheet({
       <div class="stack">
         <section class="filter-group">
           <div class="filter-group__header">
+            <span class="sheet-section-label">Quick filters</span>
+          </div>
+          <fieldset class="filter-bar" aria-label="Quick trip filters">
+            <HapticButton
+              class={draft.range === '7d' ? 'chip-btn filter-chip filter-chip--active' : 'chip-btn filter-chip'}
+              aria-pressed={draft.range === '7d'}
+              onClick={() =>
+                setDraft((prev) => ({
+                  ...prev,
+                  range: prev.range === '7d' ? null : '7d',
+                  from: null,
+                  to: null,
+                }))
+              }
+            >
+              7 days
+            </HapticButton>
+            <HapticButton
+              class={draft.range === '30d' ? 'chip-btn filter-chip filter-chip--active' : 'chip-btn filter-chip'}
+              aria-pressed={draft.range === '30d'}
+              onClick={() =>
+                setDraft((prev) => ({
+                  ...prev,
+                  range: prev.range === '30d' ? null : '30d',
+                  from: null,
+                  to: null,
+                }))
+              }
+            >
+              30 days
+            </HapticButton>
+            {homeConfigured && (
+              <HapticButton
+                class={draft.place === 'home_any' ? 'chip-btn filter-chip filter-chip--active' : 'chip-btn filter-chip'}
+                aria-pressed={draft.place === 'home_any'}
+                onClick={() =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    place: prev.place === 'home_any' ? null : 'home_any',
+                  }))
+                }
+              >
+                Home
+              </HapticButton>
+            )}
+          </fieldset>
+        </section>
+
+        <section class="filter-group">
+          <div class="filter-group__header">
             <span class="sheet-section-label">Sort</span>
           </div>
           <OptionChips
