@@ -2,6 +2,9 @@
 
 Self-hosted PWA dashboard for Tesla vehicles only.
 
+Product site: [usevroom.app](https://usevroom.app). Source: [github.com/iamaurelien/vroom](https://github.com/iamaurelien/vroom).
+
+
 Vroom is a private, single-user dashboard for **Tesla vehicles only** (Model 3, Model Y, Model S, Model X, and Cybertruck). It shows live vehicle insights, a map, enriched trips, charging sessions with costs, monthly stats, and battery health, using the official [Tesla Fleet API](https://developer.tesla.com/docs/fleet-api) and [Fleet Telemetry](https://developer.tesla.com/docs/fleet-api/fleet-telemetry). It does not work with other car brands. A small Node.js server (Hono + `node:sqlite`) authenticates the owner with a passkey (WebAuthn / Face ID), stores owner settings locally, and proxies a fixed set of read-only queries to a local telemetry API.
 
 **Vroom is an independent project, not affiliated with or endorsed by Tesla, Inc. Tesla is a trademark of Tesla, Inc.** Each person who deploys it must create and register **their own** Tesla developer application, host their own public key, pair their own virtual key, and **pay their own Fleet API usage**. Tesla’s $10/month personal-use discount may cover light streaming; see Tesla’s current billing docs and set a billing limit.

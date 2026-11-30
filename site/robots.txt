@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+# No sitemaps or crawler APIs are hosted here.
