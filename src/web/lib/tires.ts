@@ -1,3 +1,4 @@
+import { t } from '../../shared/i18n/runtime.ts';
 import type { Corner, TireStatus } from '../../shared/signals.ts';
 import type { IsoUtc } from '../../shared/upstream-types.ts';
 import { formatRelative } from './format.ts';
@@ -5,8 +6,9 @@ import { formatRelative } from './format.ts';
 /** Shared 15-minute live staleness window (also used by LiveView). */
 export const TIRE_STALE_MS = 15 * 60_000;
 
-export const TIRES_EMPTY_COPY =
-  'No valid tire pressures stored yet — readings appear after a valid TPMS update, and the last known value is kept if a later update is empty.';
+export function tiresEmptyCopy(): string {
+  return t('tires.empty');
+}
 
 export type TireTone = 'ok' | 'warn' | 'danger' | 'unknown';
 export type TireBadgeTone = 'neutral' | 'ok' | 'warn' | 'danger';
@@ -45,11 +47,11 @@ export interface TireSummary {
 
 const CORNERS: readonly Corner[] = ['fl', 'fr', 'rl', 'rr'];
 
-const CORNER_LABELS: Record<Corner, string> = {
-  fl: 'Front left',
-  fr: 'Front right',
-  rl: 'Rear left',
-  rr: 'Rear right',
+const CORNER_KEYS: Record<Corner, 'tires.frontLeft' | 'tires.frontRight' | 'tires.rearLeft' | 'tires.rearRight'> = {
+  fl: 'tires.frontLeft',
+  fr: 'tires.frontRight',
+  rl: 'tires.rearLeft',
+  rr: 'tires.rearRight',
 };
 
 export function evaluateTires(tires: TireStatus, lowThresholdBar: number): CornerEval[] {
@@ -64,7 +66,7 @@ export function evaluateTires(tires: TireStatus, lowThresholdBar: number): Corne
     if (hard) tone = 'danger';
     else if (soft || low) tone = 'warn';
     else if (pressureBar !== null) tone = 'ok';
-    return { corner, label: CORNER_LABELS[corner], pressureBar, updatedAt, soft, hard, low, tone };
+    return { corner, label: t(CORNER_KEYS[corner]), pressureBar, updatedAt, soft, hard, low, tone };
   });
 }
 
@@ -119,7 +121,7 @@ export function summarizeTires(
     badge = {
       kind: hasDanger ? 'danger' : 'warn',
       tone: hasDanger ? 'danger' : 'warn',
-      label: `${warnings.length} low`,
+      label: t('tires.nLow', { count: warnings.length }),
     };
   } else if (presentCount === 0) {
     badge = null;
@@ -127,19 +129,21 @@ export function summarizeTires(
     badge = {
       kind: 'partial',
       tone: 'neutral',
-      label: `Partial ${presentCount}/4`,
+      label: t('tires.partial', { count: presentCount }),
     };
   } else if (isStale) {
     badge = {
       kind: 'stale',
       tone: 'neutral',
-      label: latestUpdatedAt ? `Last seen ${formatRelative(latestUpdatedAt, now)}` : 'Last reading',
+      label: latestUpdatedAt
+        ? t('tires.lastSeen', { when: formatRelative(latestUpdatedAt, now) })
+        : t('tires.lastReading'),
     };
   } else {
     badge = {
       kind: 'ok',
       tone: 'ok',
-      label: 'All OK',
+      label: t('tires.allOk'),
     };
   }
 

@@ -1,3 +1,4 @@
+import { t } from './i18n/runtime.ts';
 import { firmwareAtLeast, hoursToMinutes, milesToKm, mphToKmh, toNumber } from './units.ts';
 import type { IsoUtc, LatestSignal } from './upstream-types.ts';
 
@@ -441,31 +442,43 @@ function parseSecurity(byName: Map<string, LatestSignal>, firmware: Timed<string
 
   const missing: string[] = [];
   const issues: string[] = [];
-  if (locked === null) missing.push('lock state');
-  else if (!locked.value) issues.push('Unlocked');
+  if (locked === null) missing.push('car.missing.lockState');
+  else if (!locked.value) issues.push('car.issue.unlocked');
   if (doors === null) {
-    missing.push('doors');
+    missing.push('car.missing.doors');
   } else {
     const d = doors.value;
-    if (d.driverFront) issues.push('Driver door open');
-    if (d.passengerFront) issues.push('Passenger door open');
-    if (d.driverRear) issues.push('Rear left door open');
-    if (d.passengerRear) issues.push('Rear right door open');
-    if (d.frunk) issues.push('Frunk open');
-    if (d.trunk) issues.push('Trunk open');
+    if (d.driverFront) issues.push('car.issue.driverDoorOpen');
+    if (d.passengerFront) issues.push('car.issue.passengerDoorOpen');
+    if (d.driverRear) issues.push('car.issue.driverRearOpen');
+    if (d.passengerRear) issues.push('car.issue.passengerRearOpen');
+    if (d.frunk) issues.push('car.issue.frunkOpen');
+    if (d.trunk) issues.push('car.issue.trunkOpen');
   }
-  const windowLabels: Record<keyof typeof windows, string> = {
-    fd: 'Front left window',
-    fp: 'Front passenger window',
-    rd: 'Rear left window',
-    rp: 'Rear right window',
+  const windowMissing: Record<keyof typeof windows, string> = {
+    fd: 'car.missing.windowFd',
+    fp: 'car.missing.windowFp',
+    rd: 'car.missing.windowRd',
+    rp: 'car.missing.windowRp',
   };
-  for (const key of Object.keys(windowLabels) as (keyof typeof windowLabels)[]) {
+  const windowOpen: Record<keyof typeof windows, string> = {
+    fd: 'car.issue.windowFdOpen',
+    fp: 'car.issue.windowFpOpen',
+    rd: 'car.issue.windowRdOpen',
+    rp: 'car.issue.windowRpOpen',
+  };
+  const windowPartly: Record<keyof typeof windows, string> = {
+    fd: 'car.issue.windowFdPartly',
+    fp: 'car.issue.windowFpPartly',
+    rd: 'car.issue.windowRdPartly',
+    rp: 'car.issue.windowRpPartly',
+  };
+  for (const key of Object.keys(windowMissing) as (keyof typeof windowMissing)[]) {
     const w = windows[key];
     if (w === null) {
-      missing.push(windowLabels[key].toLowerCase());
+      missing.push(windowMissing[key]);
     } else if (w.value !== 'Closed') {
-      issues.push(`${windowLabels[key]} ${w.value === 'Opened' ? 'open' : 'partly open'}`);
+      issues.push(w.value === 'Opened' ? windowOpen[key] : windowPartly[key]);
     }
   }
   const secure = missing.length > 0 ? null : issues.length === 0;
@@ -675,7 +688,7 @@ export function isActiveNavigation(status: LiveStatus): boolean {
  * Uses DestinationName when present and non-empty; otherwise falls back to a
  * generic label and never exposes raw coordinates.
  */
-export function destinationLabel(destination: Destination | null | undefined): string {
+export function destinationLabel(destination: Destination | null | undefined, fallback = t('car.destination')): string {
   const name = destination?.name?.trim();
-  return name ? name : 'Destination';
+  return name ? name : fallback;
 }

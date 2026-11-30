@@ -1,4 +1,5 @@
 import { CHARGER_CLASSES, type ChargerClass, chargeCost, classifyCharge } from '../../shared/charging.ts';
+import { type MessageKey, t } from '../../shared/i18n/runtime.ts';
 import type { AppSettings, ChargeCostOverride } from '../../shared/settings.ts';
 import { toNumber } from '../../shared/units.ts';
 import type {
@@ -182,6 +183,18 @@ export function hasAnyAssistedDriving(trips: readonly Trip[]): boolean {
 
 export const PARKING_CAUSES: readonly ParkingCause[] = ['sentry', 'climate', 'overheat_protection', 'standby'];
 
+const PARKING_CAUSE_KEYS: Record<ParkingCause, MessageKey> = {
+  sentry: 'trips.causeSentry',
+  climate: 'trips.causeClimate',
+  overheat_protection: 'trips.causeOverheat',
+  standby: 'trips.causeStandby',
+};
+
+export function parkingCauseLabel(cause: ParkingCause): string {
+  return t(PARKING_CAUSE_KEYS[cause]);
+}
+
+/** @deprecated English snapshot; use parkingCauseLabel() */
 export const PARKING_CAUSE_LABEL: Record<ParkingCause, string> = {
   sentry: 'Sentry',
   climate: 'Climate',

@@ -1,5 +1,6 @@
-/** Display formatting. Locale and time zone come from server config (see configureFormat). */
+/** Display formatting. Locale follows the active UI language; time zone comes from server config. */
 import { DEFAULT_LOCALE, DEFAULT_TIME_ZONE } from '../../shared/brand.ts';
+import { t } from '../../shared/i18n/runtime.ts';
 
 export const MISSING = '—';
 
@@ -57,7 +58,7 @@ function makeRelativeFmt(): Intl.RelativeTimeFormat {
   });
 }
 
-/** Apply locale and time zone from the server (called when /auth/status loads). */
+/** Apply BCP 47 locale and IANA time zone (UI language + server TIME_ZONE). */
 export function configureFormat(opts: { locale: string; timeZone: string }): void {
   const locale = opts.locale.trim() || DEFAULT_LOCALE;
   const timeZone = opts.timeZone.trim() || DEFAULT_TIME_ZONE;
@@ -124,7 +125,7 @@ export function formatRelative(iso: string | null | undefined, now = Date.now())
   const ms = Date.parse(iso);
   if (!Number.isFinite(ms)) return MISSING;
   const diffSec = Math.round((now - ms) / 1000);
-  if (diffSec < 45) return 'just now';
+  if (diffSec < 45) return t('format.justNow');
   const diffMin = Math.round(diffSec / 60);
   if (diffMin < 60) return relativeFmt.format(-diffMin, 'minute');
   const diffHour = Math.round(diffMin / 60);
@@ -137,12 +138,14 @@ export function formatRelative(iso: string | null | undefined, now = Date.now())
 export function formatDuration(ms: number | null | undefined): string {
   if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return MISSING;
   const totalMin = Math.round(ms / 60_000);
-  if (totalMin < 1) return '< 1 min';
+  if (totalMin < 1) return t('format.lessThanOneMin');
   const hours = Math.floor(totalMin / 60);
   const mins = totalMin % 60;
-  if (hours === 0) return `${mins} min`;
-  if (mins === 0) return `${hours} h`;
-  return `${hours} h ${mins} min`;
+  const min = t('format.min');
+  const hour = t('format.h');
+  if (hours === 0) return `${mins} ${min}`;
+  if (mins === 0) return `${hours} ${hour}`;
+  return `${hours} ${hour} ${mins} ${min}`;
 }
 
 /** Format duration in minutes (e.g. TimeToFullCharge). */

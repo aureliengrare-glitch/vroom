@@ -5,10 +5,22 @@
  * the class; a per-session manual override wins when present.
  */
 
+import { type MessageKey, t } from './i18n/runtime.ts';
 import type { AppSettings, ChargeCostOverride } from './settings.ts';
 import type { Charge } from './upstream-types.ts';
 
 export type ChargerClass = 'supercharger' | 'dc' | 'home' | 'ac_other';
+
+const CHARGER_CLASS_KEYS: Record<ChargerClass, MessageKey> = {
+  supercharger: 'charging.supercharger',
+  dc: 'charging.dcFast',
+  home: 'charging.home',
+  ac_other: 'charging.acOther',
+};
+
+export function chargerClassLabel(cls: ChargerClass): string {
+  return t(CHARGER_CLASS_KEYS[cls]);
+}
 
 export const CHARGER_CLASS_LABEL: Record<ChargerClass, string> = {
   supercharger: 'Supercharger',

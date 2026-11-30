@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'preact/hooks';
-import { CHARGER_CLASS_LABEL, type ChargerClass, chargeCost, classifyCharge, hasHome } from '../../shared/charging.ts';
+import { type ChargerClass, chargeCost, chargerClassLabel, classifyCharge, hasHome } from '../../shared/charging.ts';
 import type { Charge } from '../../shared/upstream-types.ts';
 import { apiGet } from '../api.ts';
 import { HapticButton } from '../components/Haptic.tsx';
@@ -23,18 +23,22 @@ import {
   formatTime,
   MISSING,
 } from '../lib/format.ts';
+import { useT } from '../lib/i18n.tsx';
 import { useSettings } from '../lib/settings-context.tsx';
 import { usePolling } from '../lib/use-polling.ts';
 import { navigate, ROUTES } from '../router.ts';
 
 type FilterKind = 'all' | ChargerClass;
 
-const FILTER_OPTIONS: { value: FilterKind; label: string }[] = [
-  { value: 'all', label: 'All' },
-  { value: 'home', label: 'Home' },
-  { value: 'supercharger', label: 'SuC' },
-  { value: 'dc', label: 'DC' },
-  { value: 'ac_other', label: 'AC' },
+const FILTER_OPTIONS: {
+  value: FilterKind;
+  labelKey: 'charging.all' | 'charging.home' | 'charging.suc' | 'charging.dcFast' | 'charging.acOther';
+}[] = [
+  { value: 'all', labelKey: 'charging.all' },
+  { value: 'home', labelKey: 'charging.home' },
+  { value: 'supercharger', labelKey: 'charging.suc' },
+  { value: 'dc', labelKey: 'charging.dcFast' },
+  { value: 'ac_other', labelKey: 'charging.acOther' },
 ];
 
 function classTone(cls: ChargerClass | null): BadgeTone {
@@ -72,6 +76,7 @@ function electricalDetail(ch: Charge): string | null {
 }
 
 export function ChargesView() {
+  const t = useT();
   const { settings, chargeCosts, saveChargeCost } = useSettings();
   const { data, error, loading, refresh } = usePolling((signal) => apiGet('charges', { limit: 200 }, signal), 0);
   const [filter, setFilter] = useState<FilterKind>('all');
@@ -155,7 +160,7 @@ export function ChargesView() {
       <div class="view view--enter">
         <header class="view-header">
           <div>
-            <h1>Charging</h1>
+            <h1>{t('charging.title')}</h1>
             <div class="view-subtitle num">
               {data
                 ? `${summary.sessions} session${summary.sessions === 1 ? '' : 's'} · ${formatNumber(summary.kwh, 'kWh', 1)}${summary.cost !== null ? ` · ${formatCurrency(summary.cost, settings.currency)}` : ''}`
@@ -168,16 +173,16 @@ export function ChargesView() {
         {data && enriched.length > 0 && (
           <div class="stack-sm charging-toolbar">
             <SegmentedControl
-              options={FILTER_OPTIONS}
+              options={FILTER_OPTIONS.map((o) => ({ value: o.value, label: t(o.labelKey) }))}
               value={filter}
               onChange={setFilter}
               ariaLabel="Filter by charger type"
             />
             {!hasHome(settings) && filter === 'home' && (
               <div class="hint-banner">
-                <span>Home location is not set — AC sessions are grouped as other AC.</span>
+                <span>{t('charging.homeNotSet')}</span>
                 <HapticButton class="hint-banner__cta" onClick={() => navigate(ROUTES.settings)}>
-                  Set home
+                  {t('settings.homeLocation')}
                 </HapticButton>
               </div>
             )}
@@ -192,14 +197,14 @@ export function ChargesView() {
           </div>
         )}
 
-        {error && !data && <ErrorState message="Could not load charge sessions." onRetry={refresh} />}
+        {error && !data && <ErrorState message={t('charging.loadError')} onRetry={refresh} />}
 
         {data && enriched.length === 0 && (
-          <EmptyState title="No charge sessions yet" description="AC and DC sessions will appear here." />
+          <EmptyState title={t('charging.noSessions')} description={t('charging.noSessionsDesc')} />
         )}
 
         {data && enriched.length > 0 && filtered.length === 0 && (
-          <EmptyState title="No matching sessions" description="Try another charger type filter." />
+          <EmptyState title={t('charging.noMatching')} description={t('charging.noMatchingDesc')} />
         )}
 
         {filtered.length > 0 && (
@@ -219,8 +224,8 @@ export function ChargesView() {
                     <div class="list-card__right">
                       <span class="list-card__primary num">{formatNumber(ch.energy_added_kwh, 'kWh', 1)}</span>
                       <div class="list-card__badges">
-                        {cls && <Badge tone={classTone(cls)}>{CHARGER_CLASS_LABEL[cls]}</Badge>}
-                        {ch.status === 'open' && <Badge tone="ok">In progress</Badge>}
+                        {cls && <Badge tone={classTone(cls)}>{chargerClassLabel(cls)}</Badge>}
+                        {ch.status === 'open' && <Badge tone="ok">{t('charging.inProgress')}</Badge>}
                       </div>
                     </div>
                   </div>
@@ -246,11 +251,11 @@ export function ChargesView() {
                     {cost !== null ? (
                       <div class="charge-cost-bar__val num">
                         <strong>{formatCurrency(cost.amount, cost.currency)}</strong>
-                        {override && <span class="charge-cost-bar__tag">manual</span>}
+                        {override && <span class="charge-cost-bar__tag">{t('charging.manual')}</span>}
                       </div>
                     ) : (
                       <button type="button" class="link-btn" onClick={() => navigate(ROUTES.settings)}>
-                        Set price in Settings
+                        {t('stats.setPrices')}
                       </button>
                     )}
                     {vin && (
@@ -267,7 +272,7 @@ export function ChargesView() {
 
         <Sheet
           open={Boolean(editing)}
-          title="Session Cost"
+          title={t('charging.sessionCost')}
           subtitle={
             editing
               ? `${formatDate(editing.started_at)} · ${formatNumber(editing.energy_added_kwh, 'kWh', 1)}`
@@ -291,7 +296,7 @@ export function ChargesView() {
                   step="0.01"
                   min="0"
                   max="100000"
-                  placeholder="e.g. 12.50"
+                  placeholder={t('charging.costPlaceholder')}
                   value={costInput}
                   onInput={(e) => setCostInput((e.target as HTMLInputElement).value)}
                 />
@@ -303,7 +308,7 @@ export function ChargesView() {
               )}
               <div class="sheet-actions">
                 <HapticButton type="submit" class="btn btn--primary btn--full" disabled={savingCost}>
-                  {savingCost ? 'Saving…' : 'Save cost'}
+                  {savingCost ? t('common.saving') : t('charging.saveCost')}
                 </HapticButton>
                 {vinOverrides.some((o) => o.chargeId === editing.id) && (
                   <HapticButton
@@ -311,7 +316,7 @@ export function ChargesView() {
                     disabled={savingCost}
                     onClick={() => void submitCost(true)}
                   >
-                    Clear manual override
+                    {t('charging.clearCost')}
                   </HapticButton>
                 )}
               </div>

@@ -1,6 +1,7 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { formatRelative } from '../lib/format.ts';
+import { useT } from '../lib/i18n.tsx';
 import { HapticButton } from './Haptic.tsx';
 
 export function Card({
@@ -54,12 +55,13 @@ export function EmptyState({ title, description }: { title: string; description?
 }
 
 export function ErrorState({ message, onRetry }: { message: string; onRetry?: () => void }) {
+  const t = useT();
   return (
     <div class="error-state" role="alert">
       <p class="error-state__msg">{message}</p>
       {onRetry && (
         <HapticButton class="btn" onClick={onRetry}>
-          Retry
+          {t('common.retry')}
         </HapticButton>
       )}
     </div>
@@ -83,6 +85,7 @@ export function RelativeTime({ iso, prefix = '' }: { iso: string | null | undefi
 }
 
 export function OfflineBanner() {
+  const t = useT();
   const [offline, setOffline] = useState(() => (typeof navigator !== 'undefined' ? !navigator.onLine : false));
 
   useEffect(() => {
@@ -99,14 +102,15 @@ export function OfflineBanner() {
   if (!offline) return null;
   return (
     <div class="offline-banner" role="status">
-      Offline — live data unavailable
+      {t('common.offline')}
     </div>
   );
 }
 
 export function RefreshButton({ onClick, spinning = false }: { onClick: () => void; spinning?: boolean }) {
+  const t = useT();
   return (
-    <HapticButton class="icon-btn" onClick={onClick} aria-label="Refresh" title="Refresh">
+    <HapticButton class="icon-btn" onClick={onClick} aria-label={t('common.refresh')} title={t('common.refresh')}>
       <svg
         class={spinning ? 'spin' : ''}
         width="18"
@@ -127,8 +131,9 @@ export function RefreshButton({ onClick, spinning = false }: { onClick: () => vo
 }
 
 export function SettingsButton({ onClick }: { onClick: () => void }) {
+  const t = useT();
   return (
-    <HapticButton class="icon-btn" onClick={onClick} aria-label="Settings" title="Settings">
+    <HapticButton class="icon-btn" onClick={onClick} aria-label={t('common.settings')} title={t('common.settings')}>
       <svg
         width="18"
         height="18"
@@ -156,13 +161,14 @@ export function FiltersButton({
   count?: number;
   expanded?: boolean;
 }) {
-  const label = count > 0 ? `Filters, ${count} active` : 'Filters';
+  const t = useT();
+  const label = count > 0 ? t('common.filtersActive', { count }) : t('common.filters');
   return (
     <HapticButton
       class={count > 0 ? 'icon-btn icon-btn--active' : 'icon-btn'}
       onClick={onClick}
       aria-label={label}
-      title="Filters"
+      title={t('common.filters')}
       aria-haspopup="dialog"
       aria-expanded={expanded}
     >

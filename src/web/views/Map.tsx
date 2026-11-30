@@ -6,6 +6,7 @@ import { apiGet } from '../api.ts';
 import { HapticButton } from '../components/Haptic.tsx';
 import { Badge, ErrorState, RefreshButton, RelativeTime } from '../components/Ui.tsx';
 import { formatDateTime, formatNumber } from '../lib/format.ts';
+import { useT } from '../lib/i18n.tsx';
 import { DARK_STYLE_URL, DEFAULT_CENTER, DEFAULT_ZOOM } from '../lib/map.ts';
 import maplibregl, { markerElement } from '../lib/maplibre.ts';
 import { useSettings } from '../lib/settings-context.tsx';
@@ -96,6 +97,7 @@ function prefersReducedMotion(): boolean {
 }
 
 export function MapView() {
+  const t = useT();
   const { settings } = useSettings();
   const search = useLocationSearch();
   const { data, error, loading, refresh } = usePolling(fetchMapBundle, POLL_MS);
@@ -333,16 +335,16 @@ export function MapView() {
                 Open in Sentry log →
               </HapticButton>
               <HapticButton class="link-btn" onClick={() => setSelectedSentry(null)}>
-                Dismiss
+                {t('common.close')}
               </HapticButton>
             </div>
           </div>
         ) : error && !status ? (
-          <ErrorState message="Location unavailable." onRetry={refresh} />
+          <ErrorState message={t('map.locationUnavailable')} onRetry={refresh} />
         ) : (
           <div class="map-card">
             <div class="map-card__row">
-              <strong>Current location</strong>
+              <strong>{t('map.currentLocation')}</strong>
               {status?.gear && <Badge tone="neutral">{status.gear.value}</Badge>}
               {status?.speedKmh && status.speedKmh.value > 0 && (
                 <Badge tone="info">{formatNumber(status.speedKmh.value, 'km/h', 0)}</Badge>
@@ -358,7 +360,7 @@ export function MapView() {
                   <RelativeTime iso={status?.location?.updatedAt ?? status?.lastUpdate} />
                 </>
               ) : (
-                <span>Location unknown</span>
+                <span>{t('map.locationUnknown')}</span>
               )}
             </div>
           </div>

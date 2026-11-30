@@ -11,20 +11,34 @@ import {
   type SetupRequestResponse,
   type SetupStatusResponse,
 } from '../shared/auth-api.ts';
+import { t } from '../shared/i18n/runtime.ts';
 
-const ERROR_MESSAGES: Record<AuthErrorCode, string> = {
-  unauthenticated: 'Session expired. Please sign in again.',
-  setup_not_approved: 'Code not approved or expired.',
-  registration_closed: 'A passkey is already registered.',
-  challenge_expired: 'This request expired. Please try again.',
-  verification_failed: 'Passkey verification failed.',
-  unknown_credential: 'This passkey is not recognized by this server.',
-  bad_origin: 'Request rejected (invalid origin).',
-  unsupported_media_type: 'Invalid request.',
-  payload_too_large: 'Request too large.',
-  rate_limited: 'Too many attempts. Please wait a few minutes.',
-  capacity_reached: 'Too many pending requests. Try again in a few minutes.',
-  bad_request: 'Invalid request.',
+const ERROR_KEYS: Record<
+  AuthErrorCode,
+  | 'auth.sessionExpired'
+  | 'auth.setupNotApproved'
+  | 'setup.alreadyRegistered'
+  | 'auth.challengeExpired'
+  | 'auth.verificationFailed'
+  | 'auth.unknownCredential'
+  | 'auth.badOrigin'
+  | 'auth.invalidRequest'
+  | 'auth.requestTooLarge'
+  | 'auth.rateLimited'
+  | 'auth.capacityReached'
+> = {
+  unauthenticated: 'auth.sessionExpired',
+  setup_not_approved: 'auth.setupNotApproved',
+  registration_closed: 'setup.alreadyRegistered',
+  challenge_expired: 'auth.challengeExpired',
+  verification_failed: 'auth.verificationFailed',
+  unknown_credential: 'auth.unknownCredential',
+  bad_origin: 'auth.badOrigin',
+  unsupported_media_type: 'auth.invalidRequest',
+  payload_too_large: 'auth.requestTooLarge',
+  rate_limited: 'auth.rateLimited',
+  capacity_reached: 'auth.capacityReached',
+  bad_request: 'auth.invalidRequest',
 };
 
 export class AuthClientError extends Error {
@@ -39,23 +53,24 @@ export class AuthClientError extends Error {
 export function formatAuthError(err: unknown): string {
   if (err instanceof AuthClientError) return err.message;
   if (err instanceof Error) {
-    if (err.name === 'NotAllowedError') return 'Operation cancelled.';
-    if (err.name === 'InvalidStateError') return 'This passkey is already registered on this device.';
-    if (err.name === 'NotSupportedError') return 'Passkeys are not supported in this browser.';
-    if (err.name === 'AbortError') return 'Operation cancelled.';
-    if (err.message.toLowerCase().includes('fetch')) return 'Could not reach the server.';
+    if (err.name === 'NotAllowedError') return t('auth.cancelled');
+    if (err.name === 'InvalidStateError') return t('auth.alreadyRegistered');
+    if (err.name === 'NotSupportedError') return t('auth.passkeysUnsupported');
+    if (err.name === 'AbortError') return t('auth.cancelled');
+    if (err.message.toLowerCase().includes('fetch')) return t('common.serverUnreachable');
   }
-  return 'Something went wrong. Please try again.';
+  return t('auth.genericError');
 }
 
 async function parseError(res: Response): Promise<AuthClientError> {
   try {
     const body = (await res.json()) as { error?: string };
     const code = body.error ?? 'bad_request';
-    const msg = code in ERROR_MESSAGES ? ERROR_MESSAGES[code as AuthErrorCode] : `Server error (${res.status}).`;
+    const msg =
+      code in ERROR_KEYS ? t(ERROR_KEYS[code as AuthErrorCode]) : t('auth.serverError', { status: res.status });
     return new AuthClientError(code, msg);
   } catch {
-    return new AuthClientError('bad_request', `Server error (${res.status}).`);
+    return new AuthClientError('bad_request', t('auth.serverError', { status: res.status }));
   }
 }
 

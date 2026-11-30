@@ -78,6 +78,13 @@ describe('validateSettingsPatch', () => {
     });
   });
 
+  it('accepts auto and supported locales, rejects unknown ones', () => {
+    expect(validateSettingsPatch({ language: 'auto' })).toEqual({ ok: true, patch: { language: 'auto' } });
+    expect(validateSettingsPatch({ language: 'fr' })).toEqual({ ok: true, patch: { language: 'fr' } });
+    expect(validateSettingsPatch({ language: 'ca' }).ok).toBe(false);
+    expect(validateSettingsPatch({ language: 'romanian' }).ok).toBe(false);
+  });
+
   it.each<[unknown, string]>([
     [{ nope: 1 }, 'unknown setting'],
     [{ currency: 'eur' }, 'currency'],

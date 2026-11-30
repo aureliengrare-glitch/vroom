@@ -16,6 +16,7 @@ import {
   socSeries,
 } from '../lib/aggregate.ts';
 import { formatCurrency, formatNumber, MISSING } from '../lib/format.ts';
+import { useT } from '../lib/i18n.tsx';
 import { useSettings } from '../lib/settings-context.tsx';
 import { usePolling } from '../lib/use-polling.ts';
 import { navigate, ROUTES } from '../router.ts';
@@ -53,6 +54,7 @@ async function fetchStatsBundle(signal: AbortSignal): Promise<StatsBundle> {
 }
 
 export function StatsView() {
+  const t = useT();
   const { settings, chargeCosts } = useSettings();
   const { data, error, loading, refresh } = usePolling(fetchStatsBundle, 0);
   const [monthIdx, setMonthIdx] = useState(0);
@@ -87,8 +89,8 @@ export function StatsView() {
       <div class="view view--enter">
         <header class="view-header">
           <div>
-            <h1>Stats</h1>
-            <div class="view-subtitle">Monthly insights, parking drain, battery health &amp; trends</div>
+            <h1>{t('stats.title')}</h1>
+            <div class="view-subtitle">{t('stats.subtitle')}</div>
           </div>
           <RefreshButton onClick={refresh} spinning={loading} />
         </header>
@@ -101,15 +103,15 @@ export function StatsView() {
           </div>
         )}
 
-        {error && !data && <ErrorState message="Could not load statistics." onRetry={refresh} />}
+        {error && !data && <ErrorState message={t('stats.loadError')} onRetry={refresh} />}
 
         {data && (
           <div class="stack">
             {/* Monthly Summary */}
-            <Card title="Monthly summary">
+            <Card title={t('stats.monthlySummary')}>
               {hasAnyMonthlyActivity && selectedMonth ? (
                 <div class="stack-sm">
-                  <div class="month-strip" role="tablist" aria-label="Select month">
+                  <div class="month-strip" role="tablist" aria-label={t('stats.selectMonth')}>
                     {months.map((m, idx) => {
                       const active = idx === monthIdx;
                       return (
@@ -128,28 +130,28 @@ export function StatsView() {
 
                   <div class="grid-2">
                     <StatTile
-                      label="Distance"
+                      label={t('stats.distance')}
                       value={formatNumber(selectedMonth.distanceKm, 'km', 0)}
                       sub={`${selectedMonth.tripCount} trip${selectedMonth.tripCount === 1 ? '' : 's'}`}
                     />
                     <StatTile
-                      label="Efficiency"
+                      label={t('stats.efficiency')}
                       value={
                         selectedMonth.avgWhPerKm !== null ? formatNumber(selectedMonth.avgWhPerKm, 'Wh/km', 0) : MISSING
                       }
                       sub={
                         selectedMonth.energyUsedKwh > 0
                           ? `${formatNumber(selectedMonth.energyUsedKwh, 'kWh', 1)} used`
-                          : 'No energy delta yet'
+                          : t('stats.noEnergyDelta')
                       }
                     />
                     <StatTile
-                      label="Charged"
+                      label={t('stats.charged')}
                       value={formatNumber(selectedMonth.energyChargedKwh, 'kWh', 1)}
                       sub={`${selectedMonth.chargeCount} session${selectedMonth.chargeCount === 1 ? '' : 's'}`}
                     />
                     <StatTile
-                      label="Charging cost"
+                      label={t('stats.chargingCost')}
                       value={
                         selectedMonth.totalCost !== null
                           ? formatCurrency(selectedMonth.totalCost, selectedMonth.currency)
@@ -157,19 +159,19 @@ export function StatsView() {
                       }
                       sub={
                         selectedMonth.chargeCount === 0
-                          ? 'No charges'
+                          ? t('stats.noCharges')
                           : selectedMonth.totalCost === null
-                            ? 'Set prices in Settings'
+                            ? t('stats.setPrices')
                             : selectedMonth.pricedCharges < selectedMonth.chargeCount
                               ? `${selectedMonth.pricedCharges}/${selectedMonth.chargeCount} priced`
-                              : 'All sessions priced'
+                              : t('stats.allPriced')
                       }
                     />
                   </div>
 
                   {showAssisted && (
                     <StatTile
-                      label="Assisted driving"
+                      label={t('stats.assistedKm')}
                       value={
                         selectedMonth.assistedKm !== null ? formatNumber(selectedMonth.assistedKm, 'km', 0) : MISSING
                       }
@@ -183,20 +185,20 @@ export function StatsView() {
 
                   {selectedMonth.chargeCount > 0 && selectedMonth.totalCost === null && (
                     <div class="hint-banner">
-                      <span>Add electricity rates to track monthly charging spend.</span>
+                      <span>{t('stats.addRates')}</span>
                       <HapticButton class="hint-banner__cta" onClick={() => navigate(ROUTES.settings)}>
-                        Set prices
+                        {t('stats.setPrices')}
                       </HapticButton>
                     </div>
                   )}
 
                   <div class="month-share-section">
-                    <div class="month-share-section__title">Charging share</div>
+                    <div class="month-share-section__title">{t('stats.chargingShare')}</div>
                     <ChargingShareBar shares={selectedMonth.shares} />
                   </div>
                 </div>
               ) : (
-                <EmptyState title="No monthly activity yet" description="Drive or charge to build monthly summaries." />
+                <EmptyState title={t('stats.noMonthly')} description={t('stats.noMonthlyDesc')} />
               )}
             </Card>
 
@@ -215,12 +217,12 @@ export function StatsView() {
                 <div class="stack-sm">
                   <div class="grid-2">
                     <StatTile
-                      label="Total drain"
+                      label={t('stats.totalDrain')}
                       value={formatNumber(selectedParking.totalEnergyLostKwh, 'kWh', 1)}
                       sub={`${formatNumber(selectedParking.totalRangeLostKm, 'km', 0)} · ${selectedParking.sessionCount} session${selectedParking.sessionCount === 1 ? '' : 's'}`}
                     />
                     <StatTile
-                      label="Average / day"
+                      label={t('stats.averagePerDay')}
                       value={
                         selectedParking.avgPctPerDay !== null
                           ? formatNumber(selectedParking.avgPctPerDay, '%/day', 1)
@@ -234,21 +236,18 @@ export function StatsView() {
                     />
                   </div>
                   <div class="month-share-section">
-                    <div class="month-share-section__title">Drain by cause</div>
+                    <div class="month-share-section__title">{t('stats.drainByCause')}</div>
                     <ParkingDrainCauseBar byCause={selectedParking.byCause} />
                   </div>
                 </div>
               ) : (
-                <EmptyState
-                  title="No parking drain recorded"
-                  description="Idle drain between drives and charges appears here once tracked."
-                />
+                <EmptyState title={t('stats.noParkingRecorded')} description={t('stats.noParkingDesc')} />
               )}
             </Card>
 
             {/* Battery Health Over Time */}
             <Card
-              title="Battery health (range at 100%)"
+              title={t('stats.batteryHealthRange')}
               right={
                 latestRange100 !== null ? (
                   <span class="card-metric num">
@@ -262,31 +261,31 @@ export function StatsView() {
                 points={batterySeries.rangeAt100}
                 unit="km"
                 color="var(--accent)"
-                emptyLabel="Not enough history yet — daily snapshots appear after a few days above 50% SoC."
+                emptyLabel={t('stats.notEnoughHistory')}
               />
             </Card>
 
-            <Card title="Battery (SoC %)">
+            <Card title={t('stats.batterySoc')}>
               <LineChart
                 points={socPoints}
                 unit="%"
                 minY={0}
                 maxY={100}
                 color="var(--ok)"
-                emptyLabel="No battery history yet"
+                emptyLabel={t('stats.noBatteryHistory')}
               />
             </Card>
 
-            <Card title="Kilometres per day (14 d)">
-              <BarChart buckets={dailyKm} unit="km" color="var(--accent)" emptyLabel="No trips in the last 14 days" />
+            <Card title={t('stats.kmPerDay')}>
+              <BarChart buckets={dailyKm} unit="km" color="var(--accent)" emptyLabel={t('stats.noTrips14d')} />
             </Card>
 
-            <Card title="Kilometres per week (12 wk)">
-              <BarChart buckets={weeklyKm} unit="km" color="var(--info)" emptyLabel="No trips in the last 12 weeks" />
+            <Card title={t('stats.kmPerWeek')}>
+              <BarChart buckets={weeklyKm} unit="km" color="var(--info)" emptyLabel={t('stats.noTrips12w')} />
             </Card>
 
-            <Card title="Energy added per week (12 wk)">
-              <BarChart buckets={weeklyKwh} unit="kWh" color="var(--ok)" emptyLabel="No charges in the last 12 weeks" />
+            <Card title={t('stats.energyPerWeek')}>
+              <BarChart buckets={weeklyKwh} unit="kWh" color="var(--ok)" emptyLabel={t('stats.noCharges12w')} />
             </Card>
           </div>
         )}

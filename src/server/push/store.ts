@@ -16,6 +16,7 @@ export interface PushStore {
     auth: string;
     userAgent: string | null;
     now: number;
+    locale?: string | null;
   }): StoredPushSubscription;
   deleteSubscriptionByEndpoint(endpoint: string): boolean;
   deleteSubscriptionById(id: string): boolean;
@@ -40,7 +41,10 @@ interface SubRow {
   user_agent: string | null;
   created_at: number;
   last_used_at: number | null;
+  locale: string | null;
 }
+
+const SUB_COLUMNS = 'id, endpoint, p256dh, auth, user_agent, created_at, last_used_at, locale';
 
 function mapSub(row: SubRow): StoredPushSubscription {
   return {
@@ -51,6 +55,7 @@ function mapSub(row: SubRow): StoredPushSubscription {
     userAgent: row.user_agent,
     createdAt: row.created_at,
     lastUsedAt: row.last_used_at,
+    locale: row.locale ?? null,
   };
 }
 
@@ -63,9 +68,7 @@ export class SqlitePushStore implements PushStore {
 
   listSubscriptions(): StoredPushSubscription[] {
     const rows = this.#db
-      .prepare(
-        'SELECT id, endpoint, p256dh, auth, user_agent, created_at, last_used_at FROM push_subscriptions ORDER BY created_at ASC',
-      )
+      .prepare(`SELECT ${SUB_COLUMNS} FROM push_subscriptions ORDER BY created_at ASC`)
       .all() as unknown as SubRow[];
     return rows.map(mapSub);
   }
@@ -81,27 +84,29 @@ export class SqlitePushStore implements PushStore {
     auth: string;
     userAgent: string | null;
     now: number;
+    locale?: string | null;
   }): StoredPushSubscription {
+    const locale = input.locale ?? null;
     const existing = this.#db.prepare('SELECT id FROM push_subscriptions WHERE endpoint = ?').get(input.endpoint) as
       | { id: string }
       | undefined;
     if (existing) {
       this.#db
-        .prepare('UPDATE push_subscriptions SET p256dh = ?, auth = ?, user_agent = ?, last_used_at = ? WHERE id = ?')
-        .run(input.p256dh, input.auth, input.userAgent, input.now, existing.id);
-      const row = this.#db
         .prepare(
-          'SELECT id, endpoint, p256dh, auth, user_agent, created_at, last_used_at FROM push_subscriptions WHERE id = ?',
+          'UPDATE push_subscriptions SET p256dh = ?, auth = ?, user_agent = ?, last_used_at = ?, locale = ? WHERE id = ?',
         )
+        .run(input.p256dh, input.auth, input.userAgent, input.now, locale, existing.id);
+      const row = this.#db
+        .prepare(`SELECT ${SUB_COLUMNS} FROM push_subscriptions WHERE id = ?`)
         .get(existing.id) as unknown as SubRow;
       return mapSub(row);
     }
     const id = randomBytes(16).toString('hex');
     this.#db
       .prepare(
-        'INSERT INTO push_subscriptions (id, endpoint, p256dh, auth, user_agent, created_at, last_used_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO push_subscriptions (id, endpoint, p256dh, auth, user_agent, created_at, last_used_at, locale) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
       )
-      .run(id, input.endpoint, input.p256dh, input.auth, input.userAgent, input.now, null);
+      .run(id, input.endpoint, input.p256dh, input.auth, input.userAgent, input.now, null, locale);
     return {
       id,
       endpoint: input.endpoint,
@@ -110,6 +115,7 @@ export class SqlitePushStore implements PushStore {
       userAgent: input.userAgent,
       createdAt: input.now,
       lastUsedAt: null,
+      locale,
     };
   }
 

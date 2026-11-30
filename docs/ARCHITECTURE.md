@@ -7,7 +7,7 @@ Status: v1 design, scaffold in place. Implementation follows [TASKS.md](./TASKS.
 Single-user, a single Tesla. A local ingestor (the companion stack in `telemetry/`, not modified by the dashboard process) exposes a read-only JSON API on `http://127.0.0.1:8787`. This project adds:
 
 - a small Node server that authenticates the owner with a passkey and proxies a fixed set of read-only GETs to the ingestor;
-- a mobile-first, installable PWA (English UI (locale and time zone are configurable), dark theme) that renders live status, map, trips, charges and stats.
+- a mobile-first, installable PWA (interface in eight European Latin-script languages, dark theme) that renders live status, map, trips, charges and stats.
 
 ```
  iPhone (PWA) ──HTTPS──> Caddy (docker, bridge net) ──HTTP──> vroom :8790 ──HTTP GET──> ingestor 127.0.0.1:8787
@@ -16,6 +16,12 @@ Single-user, a single Tesla. A local ingestor (the companion stack in `telemetry
 ```
 
 Non-goals: multiple users, commands to the car, offline telemetry caching.
+
+### v0.6.0 additions
+
+- **UI language**: Settings stores `language` (`auto` or a supported locale). The PWA follows `navigator.languages` when auto, persists the choice, sets `document.documentElement.lang`, and formats numbers/dates with the matching European BCP 47 tag while keeping the server `TIME_ZONE`. Web Push payloads are localized at delivery (fixed language when not auto, otherwise the subscription locale).
+- **Auth DB schema v6**: additive `push_subscriptions.locale` column.
+- **Service worker (`shell-v5-*`)**: cache namespace still includes `MANIFEST.version`, so the 0.6.0 bump invalidates the previous shell.
 
 ### v0.5.1 additions
 
