@@ -486,6 +486,10 @@ export const nl: Messages = {
     noAssistedMonth: 'Geen assistentiegegevens deze maand',
     notEnoughParked: 'Onvoldoende parkeerduur',
     whKm: 'Wh/km',
+    total: 'Totaal',
+    weekPeriod: 'Week {week} · {date}',
+    lineChartLabel: 'Lijndiagram ({unit})',
+    barChartLabel: 'Staafdiagram ({unit})',
   },
   settings: {
     title: 'Instellingen',

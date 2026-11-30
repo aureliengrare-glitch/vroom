@@ -1,4 +1,4 @@
-# Vroom v0.6.0 — UI & UX Design
+# Vroom v0.7.0 — UI & UX Design
 
 Short, opinionated design spec for Vroom's iOS-first PWA experience (Tesla vehicles only). Designed primarily for an installed iPhone Home Screen PWA (portrait, one-handed thumb reach, `en-GB` / EU metric defaults), with clean scaling to desktop viewports.
 

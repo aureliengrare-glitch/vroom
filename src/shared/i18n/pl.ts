@@ -486,6 +486,10 @@ export const pl: Messages = {
     noAssistedMonth: 'Brak danych jazdy asystowanej w tym miesiącu',
     notEnoughParked: 'Zbyt krótki czas parkowania',
     whKm: 'Wh/km',
+    total: 'Suma',
+    weekPeriod: 'Tydz. {week} · {date}',
+    lineChartLabel: 'Wykres liniowy ({unit})',
+    barChartLabel: 'Wykres słupkowy ({unit})',
   },
   settings: {
     title: 'Ustawienia',

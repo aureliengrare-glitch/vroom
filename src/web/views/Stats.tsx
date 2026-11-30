@@ -194,7 +194,7 @@ export function StatsView() {
 
                   <div class="month-share-section">
                     <div class="month-share-section__title">{t('stats.chargingShare')}</div>
-                    <ChargingShareBar shares={selectedMonth.shares} />
+                    <ChargingShareBar shares={selectedMonth.shares} monthLabel={selectedMonth.label} />
                   </div>
                 </div>
               ) : (
@@ -237,7 +237,7 @@ export function StatsView() {
                   </div>
                   <div class="month-share-section">
                     <div class="month-share-section__title">{t('stats.drainByCause')}</div>
-                    <ParkingDrainCauseBar byCause={selectedParking.byCause} />
+                    <ParkingDrainCauseBar byCause={selectedParking.byCause} monthLabel={selectedParking.label} />
                   </div>
                 </div>
               ) : (
@@ -272,6 +272,7 @@ export function StatsView() {
                 minY={0}
                 maxY={100}
                 color="var(--ok)"
+                timestampStyle="datetime"
                 emptyLabel={t('stats.noBatteryHistory')}
               />
             </Card>

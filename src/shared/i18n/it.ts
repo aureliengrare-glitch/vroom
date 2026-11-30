@@ -488,6 +488,10 @@ export const it: Messages = {
     noAssistedMonth: 'Nessun dato di guida assistita questo mese',
     notEnoughParked: 'Durata di sosta insufficiente',
     whKm: 'Wh/km',
+    total: 'Totale',
+    weekPeriod: 'Sett. {week} · {date}',
+    lineChartLabel: 'Grafico a linee ({unit})',
+    barChartLabel: 'Grafico a barre ({unit})',
   },
   settings: {
     title: 'Impostazioni',

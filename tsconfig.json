@@ -11,5 +11,5 @@
   },
   "include": ["src/server", "src/shared", "src/mock", "scripts", "test", "vite.config.ts", "vitest.config.ts"],
   // Uses DOM/web globals or imports browser modules: type-checked by src/web/tsconfig.json instead.
-  "exclude": ["test/web/haptics.test.ts", "test/web/setup-flow.test.ts"]
+  "exclude": ["test/web/charts.test.ts", "test/web/haptics.test.ts", "test/web/setup-flow.test.ts"]
 }

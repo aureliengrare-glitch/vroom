@@ -17,6 +17,11 @@ Single-user, a single Tesla. A local ingestor (the companion stack in `telemetry
 
 Non-goals: multiple users, commands to the car, offline telemetry caching.
 
+### v0.7.0 additions
+
+- **Touch-interactive Stats charts (`src/web/lib/chart-scrub.ts`, `src/web/components/Charts.tsx`)**: all four hand-written SVG/HTML chart components (`LineChart`, `BarChart`, `ChargingShareBar`, `ParkingDrainCauseBar`) support touch/pointer scrubbing and keyboard inspection with zero third-party charting libraries. Interactive surfaces set `touch-action: pan-y` and lock horizontal scrubbing only after an 8 px axis-disambiguated movement threshold (or brief hold), preserving native vertical iOS Safari scrolling and pull-to-refresh.
+- **Service worker (`shell-v5-*`)**: cache namespace includes `MANIFEST.version`, so the 0.7.0 build invalidates the previous shell automatically.
+
 ### v0.6.0 additions
 
 - **UI language**: Settings stores `language` (`auto` or a supported locale). The PWA follows `navigator.languages` when auto, persists the choice, sets `document.documentElement.lang`, and formats numbers/dates with the matching European BCP 47 tag while keeping the server `TIME_ZONE`. Web Push payloads are localized at delivery (fixed language when not auto, otherwise the subscription locale).
