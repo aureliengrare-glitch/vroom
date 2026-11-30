@@ -1,4 +1,6 @@
 import { Hono } from 'hono';
+import { isLocaleId, type LanguagePref, resolvePushLocale } from '../../shared/i18n/locales.ts';
+import { t } from '../../shared/i18n/runtime.ts';
 import type { PushPayload, PushStatusResponse, PushTestResponse } from '../../shared/notifications.ts';
 import { readJsonBody } from '../http/body.ts';
 import type { AppEnv } from '../http/env.ts';
@@ -18,16 +20,20 @@ export interface PushRoutesDeps {
   sender: WebPushSender | null;
   logger: Logger;
   now: () => number;
+  /** Used to honour a fixed language setting on test (and future) deliveries. */
+  languagePref?: () => LanguagePref;
 }
 
 function isRecord(body: unknown): body is Record<string, unknown> {
   return typeof body === 'object' && body !== null && !Array.isArray(body);
 }
 
+export type PushPayloadOrFactory = PushPayload | ((sub: StoredPushSubscription) => PushPayload);
+
 /** Deliver a payload to the given subscriptions, deleting any that return 404/410. */
 export async function deliverPushToSubscriptions(
   subs: readonly StoredPushSubscription[],
-  payload: PushPayload,
+  payload: PushPayloadOrFactory,
   deps: { sender: WebPushSender; store: PushStore; logger: Logger; now: () => number },
   options?: { urgency?: 'very-low' | 'low' | 'normal' | 'high'; ttlSeconds?: number; topic?: string },
 ): Promise<{ sent: number; failed: number; removed: number }> {
@@ -38,7 +44,8 @@ export async function deliverPushToSubscriptions(
 
   for (const sub of subs) {
     try {
-      const res = await deps.sender.send(sub, payload, {
+      const body = typeof payload === 'function' ? payload(sub) : payload;
+      const res = await deps.sender.send(sub, body, {
         ...options,
         now: deps.now,
       });
@@ -105,12 +112,15 @@ export function pushRoutes(deps: PushRoutesDeps): Hono<AppEnv> {
     const validKeys = validateSubscriptionKeys(keys.p256dh, keys.auth);
     if (!validKeys.ok) return c.json({ error: 'bad_request', reason: validKeys.reason }, 400);
 
+    const rawLocale = body.body.locale;
+    const locale = typeof rawLocale === 'string' && isLocaleId(rawLocale) ? rawLocale : null;
     const saved = deps.store.upsertSubscription({
       endpoint: ep.url.toString(),
       p256dh: validKeys.p256dh,
       auth: validKeys.auth,
       userAgent: sanitizeUserAgentLabel(c.req.header('user-agent')),
       now: deps.now(),
+      locale,
     });
     return c.json({ ok: true, id: saved.id, count: deps.store.countSubscriptions() });
   });
@@ -150,15 +160,18 @@ export function pushRoutes(deps: PushRoutesDeps): Hono<AppEnv> {
       return c.json({ error: 'no_subscriptions' }, 400);
     }
 
-    const payload: PushPayload = {
-      title: 'Vroom test notification',
-      body: 'Push notifications are active on this device.',
-      url: '/settings#notifications',
-      tag: 'vroom-test',
-    };
+    const pref = deps.languagePref?.() ?? 'auto';
     const result = await deliverPushToSubscriptions(
       subs,
-      payload,
+      (sub) => {
+        const locale = resolvePushLocale(pref, sub.locale);
+        return {
+          title: t('push.testTitle', undefined, locale),
+          body: t('push.testBody', undefined, locale),
+          url: '/settings#notifications',
+          tag: 'vroom-test',
+        };
+      },
       { sender: deps.sender, store: deps.store, logger: deps.logger, now: deps.now },
       { urgency: 'normal', ttlSeconds: 300, topic: 'vroom-test' },
     );

@@ -2,8 +2,10 @@ import { useState } from 'preact/hooks';
 import { APP_NAME } from '../../shared/brand.ts';
 import { formatAuthError, loginWithPasskey } from '../auth.ts';
 import { AppMark } from '../components/AppMark.tsx';
+import { useT } from '../lib/i18n.tsx';
 
 export function LoginView({ appName = APP_NAME, onSuccess }: { appName?: string; onSuccess: () => void }) {
+  const t = useT();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -26,10 +28,10 @@ export function LoginView({ appName = APP_NAME, onSuccess }: { appName?: string;
         <AppMark size={48} />
       </div>
       <h1 class="auth-title">{appName}</h1>
-      <p class="auth-subtitle">Private access to your dashboard</p>
+      <p class="auth-subtitle">{t('auth.subtitle')}</p>
 
       <button type="button" class="btn btn--primary btn--full" disabled={busy} onClick={handleLogin}>
-        {busy ? 'Checking…' : 'Sign in with a passkey'}
+        {busy ? t('auth.checking') : t('auth.signIn')}
       </button>
 
       {error && (

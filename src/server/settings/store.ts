@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { isLanguagePref } from '../../shared/i18n/locales.ts';
 import {
   DEFAULT_NOTIFICATION_PREFS,
   NOTIFICATION_TYPES,
@@ -38,6 +39,7 @@ const PRIMITIVE_KEYS = new Set<string>([
   'homeRadiusM',
   'tireLowPressureBar',
   'haptics',
+  'language',
 ]);
 
 function isPrimitiveValue(value: unknown): value is PrimitiveSettingValue {
@@ -99,6 +101,7 @@ export class SqliteSettingsStore implements SettingsStore {
       if (row.key === 'notifications') {
         settings.notifications = mergeNotificationPrefs(settings.notifications, parsed);
       } else if (PRIMITIVE_KEYS.has(row.key) && isPrimitiveValue(parsed)) {
+        if (row.key === 'language' && !isLanguagePref(parsed)) continue;
         (settings as unknown as Record<string, PrimitiveSettingValue>)[row.key] = parsed;
       }
     }

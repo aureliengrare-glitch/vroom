@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import type { AuthStatus } from '../../shared/auth-api.ts';
+import { type LanguagePref, LOCALE_NATIVE_NAME, LOCALES } from '../../shared/i18n/locales.ts';
+import { type MessageKey, t as translate } from '../../shared/i18n/runtime.ts';
 import {
   DEFAULT_NOTIFICATION_PREFS,
   type NotificationPrefs,
@@ -20,6 +22,7 @@ import { HapticButton } from '../components/Haptic.tsx';
 import { Badge, type BadgeTone, Card } from '../components/Ui.tsx';
 import { getTimeZone } from '../lib/format.ts';
 import { NATIVE_SWITCH_PROPS, setHapticsEnabled, triggerHaptic } from '../lib/haptics.ts';
+import { useI18n } from '../lib/i18n.tsx';
 import {
   detectPushSupport,
   getCurrentPushSubscription,
@@ -33,19 +36,15 @@ import { navigate, ROUTES } from '../router.ts';
 
 const COMMON_CURRENCIES = ['EUR', 'USD', 'GBP', 'CHF', 'SEK', 'NOK', 'DKK', 'CAD', 'AUD'] as const;
 
-const NOTIFICATION_TYPE_META: readonly { key: NotificationType; title: string; desc: string }[] = [
-  { key: 'car_unlocked', title: 'Car left unlocked', desc: 'Alert if parked and unlocked past the delay' },
-  { key: 'not_plugged_in', title: 'Not plugged in at home', desc: 'Evening reminder when unplugged at Home' },
-  { key: 'charge_finished', title: 'Charging finished / stopped', desc: 'When charging completes or is interrupted' },
-  { key: 'tire_low', title: 'Low tire pressure', desc: 'Below threshold or TPMS soft/hard warning' },
-  {
-    key: 'windows_rain',
-    title: 'Windows open + rain',
-    desc: 'Checks Open-Meteo (~1 km coords) only when parked with an open window',
-  },
-  { key: 'low_battery', title: 'Low battery', desc: 'Alert when battery drops below threshold while not charging' },
-  { key: 'sentry', title: 'Sentry Aware / Panic', desc: 'Immediate alert on Sentry triggers (opens event)' },
-  { key: 'vehicle_alert', title: 'Vehicle alerts', desc: 'New active customer-audience Tesla alerts' },
+const NOTIFICATION_TYPE_META: readonly { key: NotificationType; titleKey: MessageKey; descKey: MessageKey }[] = [
+  { key: 'car_unlocked', titleKey: 'settings.typeCarUnlocked', descKey: 'settings.typeCarUnlockedDesc' },
+  { key: 'not_plugged_in', titleKey: 'settings.typeNotPlugged', descKey: 'settings.typeNotPluggedDesc' },
+  { key: 'charge_finished', titleKey: 'settings.typeChargeFinished', descKey: 'settings.typeChargeFinishedDesc' },
+  { key: 'tire_low', titleKey: 'settings.typeTireLow', descKey: 'settings.typeTireLowDesc' },
+  { key: 'windows_rain', titleKey: 'settings.typeWindowsRain', descKey: 'settings.typeWindowsRainDesc' },
+  { key: 'low_battery', titleKey: 'settings.typeLowBattery', descKey: 'settings.typeLowBatteryDesc' },
+  { key: 'sentry', titleKey: 'settings.typeSentry', descKey: 'settings.typeSentryDesc' },
+  { key: 'vehicle_alert', titleKey: 'settings.typeVehicleAlert', descKey: 'settings.typeVehicleAlertDesc' },
 ];
 
 function numToInput(n: number | null): string {
@@ -71,15 +70,16 @@ function pushStatusBadge(
   permission: NotificationPermission | 'unsupported',
   thisDeviceSubscribed: boolean,
 ): { label: string; tone: BadgeTone } {
-  if (pushStatus && !pushStatus.configured) return { label: 'Not configured', tone: 'neutral' };
-  if (support === 'ios_not_installed') return { label: 'Install to Home Screen', tone: 'warn' };
-  if (support === 'unsupported') return { label: 'Unsupported', tone: 'neutral' };
-  if (permission === 'denied') return { label: 'Blocked', tone: 'danger' };
-  if (thisDeviceSubscribed) return { label: 'Subscribed', tone: 'ok' };
-  return { label: 'Off on this device', tone: 'neutral' };
+  if (pushStatus && !pushStatus.configured) return { label: translate('settings.pushUnsupported'), tone: 'neutral' };
+  if (support === 'ios_not_installed') return { label: translate('settings.pushInstall'), tone: 'warn' };
+  if (support === 'unsupported') return { label: translate('settings.pushUnsupported'), tone: 'neutral' };
+  if (permission === 'denied') return { label: translate('settings.pushBlocked'), tone: 'danger' };
+  if (thisDeviceSubscribed) return { label: translate('settings.pushSubscribed'), tone: 'ok' };
+  return { label: translate('settings.pushOffDevice'), tone: 'neutral' };
 }
 
 export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus; onLogout: () => void }) {
+  const { t, setPref } = useI18n();
   const { settings, loaded, saveSettings } = useSettings();
   const notificationsRef = useRef<HTMLDivElement | null>(null);
 
@@ -198,10 +198,10 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
     try {
       if (thisDeviceSubscribed) {
         await unsubscribeThisDevice();
-        setPushMessage({ tone: 'ok', text: 'Push notifications disabled on this device.' });
+        setPushMessage({ tone: 'ok', text: t('settings.pushDisabled') });
       } else {
         await subscribeThisDevice(pushStatus.publicKey);
-        setPushMessage({ tone: 'ok', text: 'Push notifications enabled on this device.' });
+        setPushMessage({ tone: 'ok', text: t('settings.pushEnabled') });
       }
       await refreshPushState();
     } catch (err) {
@@ -210,7 +210,7 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
           ? err.reason
           : err instanceof Error
             ? err.message
-            : 'Could not update push subscription.';
+            : t('settings.pushUpdateFailed');
       setPushMessage({ tone: 'err', text: msg });
       setPermission(getNotificationPermission());
     } finally {
@@ -229,16 +229,16 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
           text: `Test notification sent (${res.sent} device${res.sent === 1 ? '' : 's'}).`,
         });
       } else {
-        setPushMessage({ tone: 'err', text: 'Push service rejected the test notification.' });
+        setPushMessage({ tone: 'err', text: t('settings.pushTestRejected') });
       }
       if (res.removed > 0) await refreshPushState();
     } catch (err) {
       const msg =
         err instanceof ApiError && err.status === 429
-          ? 'Too many test notifications — try again in a few minutes.'
+          ? t('settings.pushTestRate')
           : err instanceof ApiError && err.reason
             ? err.reason
-            : 'Could not send test notification.';
+            : t('settings.pushTestFailed');
       setPushMessage({ tone: 'err', text: msg });
     } finally {
       setTestBusy(false);
@@ -252,14 +252,14 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
       const latest = await apiGet('latest');
       const parsed = parseLatest(latest.vin, latest.latest);
       if (!parsed.location) {
-        setFeedback({ tone: 'err', text: 'Car location is not available yet.' });
+        setFeedback({ tone: 'err', text: t('settings.carLocationMissing') });
         return;
       }
       setHomeLat(parsed.location.value.lat.toFixed(5));
       setHomeLon(parsed.location.value.lon.toFixed(5));
-      setFeedback({ tone: 'ok', text: 'Filled with car location — tap Save to apply.' });
+      setFeedback({ tone: 'ok', text: t('settings.carLocationFilled') });
     } catch {
-      setFeedback({ tone: 'err', text: 'Could not read current car location.' });
+      setFeedback({ tone: 'err', text: t('settings.carLocationFailed') });
     } finally {
       setLocating(false);
     }
@@ -280,7 +280,19 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
     } catch {
       setHaptics(!next);
       setHapticsEnabled(!next);
-      setFeedback({ tone: 'err', text: 'Could not update haptics setting.' });
+      setFeedback({ tone: 'err', text: t('settings.hapticsFailed') });
+    }
+  };
+
+  const handleLanguageChange = async (next: LanguagePref) => {
+    setPref(next);
+    try {
+      await saveSettings({ language: next });
+      if (thisDeviceSubscribed && pushStatus?.publicKey) {
+        await subscribeThisDevice(pushStatus.publicKey);
+      }
+    } catch {
+      setFeedback({ tone: 'err', text: t('settings.languageFailed') });
     }
   };
 
@@ -288,7 +300,7 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
     setFeedback(null);
     const cur = currency.trim().toUpperCase();
     if (!CURRENCY_PATTERN.test(cur)) {
-      setFeedback({ tone: 'err', text: 'Currency must be a 3-letter ISO code (e.g. EUR).' });
+      setFeedback({ tone: 'err', text: t('settings.currencyInvalid') });
       return;
     }
 
@@ -305,7 +317,7 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
     let parsedLon: number | null = null;
     if (latTrim !== '' || lonTrim !== '') {
       if (latTrim === '' || lonTrim === '') {
-        setFeedback({ tone: 'err', text: 'Set both home latitude and longitude, or leave both blank.' });
+        setFeedback({ tone: 'err', text: t('settings.homePair') });
         return;
       }
       parsedLat = Number(latTrim);
@@ -318,54 +330,54 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
         parsedLon < -180 ||
         parsedLon > 180
       ) {
-        setFeedback({ tone: 'err', text: 'Home coordinates are out of range.' });
+        setFeedback({ tone: 'err', text: t('settings.homeRange') });
         return;
       }
     }
 
     const radiusNum = Math.round(Number(homeRadiusM.trim() || DEFAULT_HOME_RADIUS_M));
     if (!Number.isInteger(radiusNum) || radiusNum < 10 || radiusNum > 10_000) {
-      setFeedback({ tone: 'err', text: 'Home radius must be between 10 and 10,000 m.' });
+      setFeedback({ tone: 'err', text: t('settings.homeRadiusRange') });
       return;
     }
 
     const tireNum = Number((tireThreshold.trim() || String(DEFAULT_TIRE_LOW_PRESSURE_BAR)).replace(',', '.'));
     if (!Number.isFinite(tireNum) || tireNum < 1.0 || tireNum > 5.0) {
-      setFeedback({ tone: 'err', text: 'Tire warning threshold must be between 1.0 and 5.0 bar.' });
+      setFeedback({ tone: 'err', text: t('settings.tireRange') });
       return;
     }
 
     // Validate notification thresholds & times
     const unlockedNum = Math.round(Number(unlockedMin.trim() || DEFAULT_NOTIFICATION_PREFS.unlockedAfterMinutes));
     if (!Number.isInteger(unlockedNum) || unlockedNum < 1 || unlockedNum > 180) {
-      setFeedback({ tone: 'err', text: 'Unlocked alert delay must be between 1 and 180 minutes.' });
+      setFeedback({ tone: 'err', text: t('settings.unlockedRange') });
       return;
     }
     if (!TIME_HHMM_PATTERN.test(eveningTime)) {
-      setFeedback({ tone: 'err', text: 'Evening reminder time must be HH:MM (24-hour).' });
+      setFeedback({ tone: 'err', text: t('settings.eveningTimeInvalid') });
       return;
     }
     let eveningSocVal: number | null = null;
     if (eveningBelowSoc.trim() !== '') {
       const parsed = Math.round(Number(eveningBelowSoc.trim()));
       if (!Number.isInteger(parsed) || parsed < 5 || parsed > 100) {
-        setFeedback({ tone: 'err', text: 'Evening reminder SoC threshold must be between 5% and 100%, or blank.' });
+        setFeedback({ tone: 'err', text: t('settings.eveningSocRange') });
         return;
       }
       eveningSocVal = parsed;
     }
     const lowBatNum = Math.round(Number(lowBatteryPct.trim() || DEFAULT_NOTIFICATION_PREFS.lowBatteryPercent));
     if (!Number.isInteger(lowBatNum) || lowBatNum < 5 || lowBatNum > 50) {
-      setFeedback({ tone: 'err', text: 'Low battery alert threshold must be between 5% and 50%.' });
+      setFeedback({ tone: 'err', text: t('settings.lowBatteryRange') });
       return;
     }
     const rainNum = Math.round(Number(rainProbPct.trim() || DEFAULT_NOTIFICATION_PREFS.rainProbabilityPercent));
     if (!Number.isInteger(rainNum) || rainNum < 10 || rainNum > 100) {
-      setFeedback({ tone: 'err', text: 'Rain forecast probability threshold must be between 10% and 100%.' });
+      setFeedback({ tone: 'err', text: t('settings.rainRange') });
       return;
     }
     if (!TIME_HHMM_PATTERN.test(quietStart) || !TIME_HHMM_PATTERN.test(quietEnd)) {
-      setFeedback({ tone: 'err', text: 'Quiet hours start and end must be HH:MM (24-hour).' });
+      setFeedback({ tone: 'err', text: t('settings.quietTimeInvalid') });
       return;
     }
 
@@ -393,15 +405,16 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
       homeRadiusM: radiusNum,
       tireLowPressureBar: Math.round(tireNum * 100) / 100,
       haptics,
+      language: settings.language,
       notifications: notificationsPatch,
     };
 
     setSaving(true);
     try {
       await saveSettings(patch);
-      setFeedback({ tone: 'ok', text: 'Settings saved.' });
+      setFeedback({ tone: 'ok', text: t('settings.saved') });
     } catch (err) {
-      const msg = err instanceof ApiError && err.reason ? err.reason : 'Could not save settings.';
+      const msg = err instanceof ApiError && err.reason ? err.reason : t('common.serverUnreachable');
       setFeedback({ tone: 'err', text: msg });
     } finally {
       setSaving(false);
@@ -413,7 +426,7 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
     setKeyMessage(null);
     try {
       await registerPasskey();
-      setKeyMessage({ tone: 'ok', text: 'Backup passkey added.' });
+      setKeyMessage({ tone: 'ok', text: t('settings.passkeyAdded') });
     } catch (err) {
       setKeyMessage({ tone: 'err', text: formatAuthError(err) });
     } finally {
@@ -434,7 +447,7 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
   return (
     <div class="view view--enter">
       <header class="view-header settings-header">
-        <HapticButton class="back-btn" onClick={() => navigate(ROUTES.car)} aria-label="Back to Car">
+        <HapticButton class="back-btn" onClick={() => navigate(ROUTES.car)} aria-label={t('settings.backToCar')}>
           <svg
             width="18"
             height="18"
@@ -448,9 +461,9 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
           >
             <polyline points="15 18 9 12 15 6" />
           </svg>
-          <span>Car</span>
+          <span>{t('settings.backToCar')}</span>
         </HapticButton>
-        <h1>Settings</h1>
+        <h1>{t('settings.title')}</h1>
       </header>
 
       <form
@@ -460,10 +473,31 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
           void handleSave();
         }}
       >
-        <Card title="Charging prices">
+        <Card title={t('settings.language')}>
+          <div class="stack-sm">
+            <p class="field__hint">{t('settings.languageHint')}</p>
+            <label class="field">
+              <span class="field__label">{t('settings.language')}</span>
+              <select
+                class="field__select"
+                value={settings.language}
+                onChange={(e) => void handleLanguageChange((e.target as HTMLSelectElement).value as LanguagePref)}
+              >
+                <option value="auto">{t('settings.languageAuto')}</option>
+                {LOCALES.map((id) => (
+                  <option key={id} value={id}>
+                    {LOCALE_NATIVE_NAME[id]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </Card>
+
+        <Card title={t('settings.chargingPrices')}>
           <div class="stack-sm">
             <label class="field">
-              <span class="field__label">Currency (ISO 4217)</span>
+              <span class="field__label">{t('settings.currency')}</span>
               <select
                 class="field__select"
                 value={COMMON_CURRENCIES.includes(currency as (typeof COMMON_CURRENCIES)[number]) ? currency : 'EUR'}
@@ -479,28 +513,28 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
 
             <div class="grid-2">
               <label class="field">
-                <span class="field__label">Home ({currency}/kWh)</span>
+                <span class="field__label">{t('settings.homePrice', { currency })}</span>
                 <input
                   type="number"
                   inputMode="decimal"
                   step="0.001"
                   min="0"
                   max="10"
-                  placeholder="e.g. 0.16"
+                  placeholder="0.16"
                   value={homePrice}
                   onInput={(e) => setHomePrice((e.target as HTMLInputElement).value)}
                 />
               </label>
 
               <label class="field">
-                <span class="field__label">Supercharger ({currency}/kWh)</span>
+                <span class="field__label">{t('settings.superchargerPrice', { currency })}</span>
                 <input
                   type="number"
                   inputMode="decimal"
                   step="0.001"
                   min="0"
                   max="10"
-                  placeholder="Estimate"
+                  placeholder={t('charging.setPrice')}
                   value={sucPrice}
                   onInput={(e) => setSucPrice((e.target as HTMLInputElement).value)}
                 />
@@ -508,14 +542,14 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
             </div>
 
             <label class="field">
-              <span class="field__label">Other AC / DC ({currency}/kWh)</span>
+              <span class="field__label">{t('settings.otherPrice', { currency })}</span>
               <input
                 type="number"
                 inputMode="decimal"
                 step="0.001"
                 min="0"
                 max="10"
-                placeholder="Leave blank if unset"
+                placeholder={t('charging.setPrice')}
                 value={otherPrice}
                 onInput={(e) => setOtherPrice((e.target as HTMLInputElement).value)}
               />
@@ -523,15 +557,12 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
           </div>
         </Card>
 
-        <Card title="Home location">
+        <Card title={t('settings.homeLocation')}>
           <div class="stack-sm">
-            <p class="field__hint">
-              AC charging sessions within the home radius are classified as <strong>Home</strong> (also used for the
-              evening unplugged reminder).
-            </p>
+            <p class="field__hint">{t('settings.homeHelp', { home: t('common.home') })}</p>
             <div class="settings-btn-row">
               <HapticButton class="btn" disabled={locating} onClick={() => void handleUseCarLocation()}>
-                {locating ? 'Locating…' : 'Use car location'}
+                {locating ? t('settings.locating') : t('settings.useCarLocation')}
               </HapticButton>
               {(homeLat || homeLon) && (
                 <HapticButton class="btn btn--ghost" onClick={handleClearHome}>
@@ -541,34 +572,34 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
             </div>
             <div class="grid-2">
               <label class="field">
-                <span class="field__label">Latitude</span>
+                <span class="field__label">{t('settings.latitude')}</span>
                 <input
                   type="number"
                   inputMode="decimal"
                   step="0.00001"
                   min="-90"
                   max="90"
-                  placeholder="Not set"
+                  placeholder={t('settings.notSet')}
                   value={homeLat}
                   onInput={(e) => setHomeLat((e.target as HTMLInputElement).value)}
                 />
               </label>
               <label class="field">
-                <span class="field__label">Longitude</span>
+                <span class="field__label">{t('settings.longitude')}</span>
                 <input
                   type="number"
                   inputMode="decimal"
                   step="0.00001"
                   min="-180"
                   max="180"
-                  placeholder="Not set"
+                  placeholder={t('settings.notSet')}
                   value={homeLon}
                   onInput={(e) => setHomeLon((e.target as HTMLInputElement).value)}
                 />
               </label>
             </div>
             <label class="field">
-              <span class="field__label">Home radius (metres)</span>
+              <span class="field__label">{t('settings.homeRadius')}</span>
               <input
                 type="number"
                 inputMode="numeric"
@@ -582,9 +613,9 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
           </div>
         </Card>
 
-        <Card title="Tires">
+        <Card title={t('settings.tires')}>
           <label class="field">
-            <span class="field__label">Cold low-pressure warning (bar)</span>
+            <span class="field__label">{t('settings.tireThreshold')}</span>
             <input
               type="number"
               inputMode="decimal"
@@ -594,33 +625,24 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
               value={tireThreshold}
               onInput={(e) => setTireThreshold((e.target as HTMLInputElement).value)}
             />
-            <span class="field__hint">Model Y default is 2.6 bar. Pressures below this highlight in amber.</span>
+            <span class="field__hint">{t('settings.tireHint')}</span>
           </label>
         </Card>
 
         {/* Smart Push Notifications */}
         <div id="notifications" ref={notificationsRef}>
-          <Card title="Notifications" right={<Badge tone={badge.tone}>{badge.label}</Badge>}>
+          <Card title={t('settings.notifications')} right={<Badge tone={badge.tone}>{badge.label}</Badge>}>
             <div class="stack-sm">
               {pushStatus && !pushStatus.configured && (
                 <p class="field__hint">
-                  Push notifications are not configured on this server. Generate VAPID keys with{' '}
-                  <code>cli vapid-generate .env</code> and set <code>VAPID_SUBJECT</code>, then restart.
+                  {t('settings.vapidMissing')} <code>cli vapid-generate .env</code> {t('settings.vapidMissing2')}
                 </p>
               )}
 
-              {pushSupport === 'ios_not_installed' && (
-                <p class="field__hint">
-                  On iOS 16.4+, tap <strong>Share → Add to Home Screen</strong> and open Vroom from your Home Screen to
-                  enable push notifications.
-                </p>
-              )}
+              {pushSupport === 'ios_not_installed' && <p class="field__hint">{t('settings.iosInstallHelp')}</p>}
 
               {pushSupport === 'supported' && permission === 'denied' && (
-                <p class="field__hint">
-                  Notification permission is blocked for Vroom. Re-enable it in your device or browser notification
-                  settings.
-                </p>
+                <p class="field__hint">{t('settings.permissionBlocked')}</p>
               )}
 
               {pushStatus?.configured && pushSupport === 'supported' && permission !== 'denied' && (
@@ -630,11 +652,15 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
                     disabled={pushBusy}
                     onClick={() => void handleTogglePushDevice()}
                   >
-                    {pushBusy ? 'Updating…' : thisDeviceSubscribed ? 'Disable on this device' : 'Enable notifications'}
+                    {pushBusy
+                      ? t('settings.updating')
+                      : thisDeviceSubscribed
+                        ? t('settings.disablePush')
+                        : t('settings.enablePush')}
                   </HapticButton>
                   {totalSubscriptions > 0 && (
                     <HapticButton class="btn" disabled={testBusy} onClick={() => void handleSendTest()}>
-                      {testBusy ? 'Sending…' : 'Send test notification'}
+                      {testBusy ? t('settings.testingPush') : t('settings.testPush')}
                     </HapticButton>
                   )}
                 </div>
@@ -642,8 +668,9 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
 
               {totalSubscriptions > 0 && (
                 <p class="field__hint num">
-                  {totalSubscriptions} subscribed device{totalSubscriptions === 1 ? '' : 's'}. Alerts evaluate local
-                  telemetry every minute and never wake the car.
+                  {totalSubscriptions === 1
+                    ? t('settings.devicesOne')
+                    : t('settings.devicesOther', { count: totalSubscriptions })}
                 </p>
               )}
 
@@ -653,14 +680,14 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
                 </p>
               )}
 
-              <div class="notif-divider">Alert types</div>
+              <div class="notif-divider">{t('settings.alertTypes')}</div>
 
               <div class="notif-list">
                 {NOTIFICATION_TYPE_META.map((item) => (
                   <label key={item.key} class="toggle-row">
                     <span class="toggle-row__copy">
-                      <span class="toggle-row__title">{item.title}</span>
-                      <span class="toggle-row__desc">{item.desc}</span>
+                      <span class="toggle-row__title">{t(item.titleKey)}</span>
+                      <span class="toggle-row__desc">{t(item.descKey)}</span>
                     </span>
                     <input
                       type="checkbox"
@@ -676,11 +703,11 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
                 ))}
               </div>
 
-              <div class="notif-divider">Thresholds</div>
+              <div class="notif-divider">{t('settings.thresholds')}</div>
 
               <div class="grid-2">
                 <label class="field">
-                  <span class="field__label">Unlocked delay (min)</span>
+                  <span class="field__label">{t('settings.unlockedDelay')}</span>
                   <input
                     type="number"
                     inputMode="numeric"
@@ -692,7 +719,7 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
                 </label>
 
                 <label class="field">
-                  <span class="field__label">Low battery (%)</span>
+                  <span class="field__label">{t('settings.lowBatteryPct')}</span>
                   <input
                     type="number"
                     inputMode="numeric"
@@ -704,7 +731,7 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
                 </label>
 
                 <label class="field">
-                  <span class="field__label">Unplugged time ({getTimeZone()})</span>
+                  <span class="field__label">{t('settings.unpluggedTime', { tz: getTimeZone() })}</span>
                   <input
                     type="time"
                     value={eveningTime}
@@ -713,13 +740,13 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
                 </label>
 
                 <label class="field">
-                  <span class="field__label">Unplugged below SoC (%)</span>
+                  <span class="field__label">{t('settings.unpluggedBelowSoc')}</span>
                   <input
                     type="number"
                     inputMode="numeric"
                     min="5"
                     max="100"
-                    placeholder="Always"
+                    placeholder={t('settings.always')}
                     value={eveningBelowSoc}
                     onInput={(e) => setEveningBelowSoc((e.target as HTMLInputElement).value)}
                   />
@@ -727,7 +754,7 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
               </div>
 
               <label class="field">
-                <span class="field__label">Rain chance threshold (%)</span>
+                <span class="field__label">{t('settings.rainThreshold')}</span>
                 <input
                   type="number"
                   inputMode="numeric"
@@ -739,12 +766,12 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
                 />
               </label>
 
-              <div class="notif-divider">Quiet hours ({getTimeZone()})</div>
+              <div class="notif-divider">{t('settings.quietHoursTz', { tz: getTimeZone() })}</div>
 
               <label class="toggle-row">
                 <span class="toggle-row__copy">
-                  <span class="toggle-row__title">Enable quiet hours</span>
-                  <span class="toggle-row__desc">Silence non-critical alerts overnight</span>
+                  <span class="toggle-row__title">{t('settings.enableQuiet')}</span>
+                  <span class="toggle-row__desc">{t('settings.enableQuietDesc')}</span>
                 </span>
                 <input
                   type="checkbox"
@@ -759,7 +786,7 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
                 <div class="stack-sm">
                   <div class="grid-2">
                     <label class="field">
-                      <span class="field__label">Start</span>
+                      <span class="field__label">{t('settings.quietStart')}</span>
                       <input
                         type="time"
                         value={quietStart}
@@ -767,7 +794,7 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
                       />
                     </label>
                     <label class="field">
-                      <span class="field__label">End</span>
+                      <span class="field__label">{t('settings.quietEnd')}</span>
                       <input
                         type="time"
                         value={quietEnd}
@@ -778,8 +805,8 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
 
                   <label class="toggle-row">
                     <span class="toggle-row__copy">
-                      <span class="toggle-row__title">Bypass for Sentry Panic</span>
-                      <span class="toggle-row__desc">Deliver alarm alerts even during quiet hours</span>
+                      <span class="toggle-row__title">{t('settings.bypassSentry')}</span>
+                      <span class="toggle-row__desc">{t('settings.bypassSentryDesc')}</span>
                     </span>
                     <input
                       type="checkbox"
@@ -792,8 +819,8 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
 
                   <label class="toggle-row">
                     <span class="toggle-row__copy">
-                      <span class="toggle-row__title">Bypass for car unlocked</span>
-                      <span class="toggle-row__desc">Deliver unlocked alerts even during quiet hours</span>
+                      <span class="toggle-row__title">{t('settings.bypassUnlocked')}</span>
+                      <span class="toggle-row__desc">{t('settings.bypassUnlockedDesc')}</span>
                     </span>
                     <input
                       type="checkbox"
@@ -809,11 +836,11 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
           </Card>
         </div>
 
-        <Card title="Feedback">
+        <Card title={t('settings.feedback')}>
           <label class="toggle-row">
             <span class="toggle-row__copy">
-              <span class="toggle-row__title">Haptics</span>
-              <span class="toggle-row__desc">Subtle tactile tick on tab switches and key controls</span>
+              <span class="toggle-row__title">{t('settings.haptics')}</span>
+              <span class="toggle-row__desc">{t('settings.hapticsDesc')}</span>
             </span>
             <input
               type="checkbox"
@@ -832,15 +859,15 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
         )}
 
         <HapticButton type="submit" class="btn btn--primary btn--full settings-save" disabled={saving}>
-          {saving ? 'Saving…' : 'Save settings'}
+          {saving ? t('common.saving') : t('common.save')}
         </HapticButton>
       </form>
 
-      <Card title="Account & security" className="account-card">
+      <Card title={t('settings.account')} className="account-card">
         <div class="stack-sm">
           {authStatus.canAddPasskey && (
             <HapticButton class="btn btn--full" disabled={addingKey} onClick={() => void handleAddPasskey()}>
-              {addingKey ? 'Registering…' : 'Add a backup passkey'}
+              {addingKey ? t('settings.registering') : t('settings.addPasskey')}
             </HapticButton>
           )}
           {keyMessage && (
@@ -849,7 +876,7 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
             </p>
           )}
           <HapticButton class="btn btn--danger btn--full" disabled={loggingOut} onClick={() => void handleLogout()}>
-            {loggingOut ? 'Signing out…' : 'Sign out'}
+            {loggingOut ? t('settings.signingOut') : t('settings.signOut')}
           </HapticButton>
         </div>
       </Card>

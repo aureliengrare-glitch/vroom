@@ -35,6 +35,8 @@ export interface StoredPushSubscription {
   userAgent: string | null;
   createdAt: number;
   lastUsedAt: number | null;
+  /** Device or chosen locale (en, fr, …); null on subscriptions created before v0.6.0. */
+  locale: string | null;
 }
 
 export type PushUrgency = 'very-low' | 'low' | 'normal' | 'high';

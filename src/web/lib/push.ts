@@ -3,6 +3,7 @@
  * Subscribing MUST be invoked from a direct user gesture (HapticButton click).
  */
 
+import { getActiveLocale, t } from '../../shared/i18n/runtime.ts';
 import { apiDeletePushSubscription, apiSubscribePush } from '../api.ts';
 
 export type PushSupportState = 'supported' | 'ios_not_installed' | 'unsupported';
@@ -55,11 +56,11 @@ export async function getCurrentPushSubscription(): Promise<PushSubscription | n
 
 export async function subscribeThisDevice(vapidPublicKey: string): Promise<PushSubscription> {
   if (detectPushSupport() !== 'supported') {
-    throw new Error('Push notifications are not supported in this browser.');
+    throw new Error(t('settings.pushNotSupported'));
   }
   const permission = await Notification.requestPermission();
   if (permission !== 'granted') {
-    throw new Error('Notification permission was not granted.');
+    throw new Error(t('settings.pushPermissionDenied'));
   }
   const reg = await navigator.serviceWorker.ready;
   let sub = await reg.pushManager.getSubscription();
@@ -74,9 +75,9 @@ export async function subscribeThisDevice(vapidPublicKey: string): Promise<PushS
   const p256dh = json.keys?.p256dh;
   const auth = json.keys?.auth;
   if (!endpoint || !p256dh || !auth) {
-    throw new Error('Browser did not return valid push subscription keys.');
+    throw new Error(t('settings.pushBadKeys'));
   }
-  await apiSubscribePush({ endpoint, keys: { p256dh, auth } });
+  await apiSubscribePush({ endpoint, keys: { p256dh, auth }, locale: getActiveLocale() });
   return sub;
 }
 

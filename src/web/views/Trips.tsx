@@ -16,7 +16,7 @@ import {
   SegmentedControl,
   Skeleton,
 } from '../components/Ui.tsx';
-import { hasAnyAssistedDriving, PARKING_CAUSE_LABEL } from '../lib/aggregate.ts';
+import { hasAnyAssistedDriving, parkingCauseLabel } from '../lib/aggregate.ts';
 import { formatCrossBorderLabel, indexTripCountries } from '../lib/country.ts';
 import {
   durationMs,
@@ -28,6 +28,7 @@ import {
   formatTime,
   MISSING,
 } from '../lib/format.ts';
+import { useT } from '../lib/i18n.tsx';
 import { DARK_STYLE_URL } from '../lib/map.ts';
 import maplibregl, { markerElement } from '../lib/maplibre.ts';
 import { useSettings } from '../lib/settings-context.tsx';
@@ -46,16 +47,19 @@ import { navigate, ROUTES, type RoutePath, useLocationSearch } from '../router.t
 type ActivitySegment = 'drives' | 'parking' | 'sentry';
 type SentryFilter = 'all' | SentryEventKind;
 
-const SEGMENT_OPTIONS: { value: ActivitySegment; label: string }[] = [
-  { value: 'drives', label: 'Drives' },
-  { value: 'parking', label: 'Parking' },
-  { value: 'sentry', label: 'Sentry' },
+const SEGMENT_OPTIONS: { value: ActivitySegment; labelKey: 'trips.drives' | 'trips.parking' | 'trips.sentry' }[] = [
+  { value: 'drives', labelKey: 'trips.drives' as const },
+  { value: 'parking', labelKey: 'trips.parking' as const },
+  { value: 'sentry', labelKey: 'trips.sentry' as const },
 ];
 
-const SENTRY_FILTER_OPTIONS: { value: SentryFilter; label: string }[] = [
-  { value: 'all', label: 'All' },
-  { value: 'panic', label: 'Panic' },
-  { value: 'aware', label: 'Aware' },
+const SENTRY_FILTER_OPTIONS: {
+  value: SentryFilter;
+  labelKey: 'trips.sentryAll' | 'trips.sentryPanic' | 'trips.sentryAware';
+}[] = [
+  { value: 'all', labelKey: 'trips.sentryAll' as const },
+  { value: 'panic', labelKey: 'trips.sentryPanic' as const },
+  { value: 'aware', labelKey: 'trips.sentryAware' as const },
 ];
 
 function segmentForRoute(route: RoutePath): ActivitySegment {
@@ -215,6 +219,7 @@ async function fetchActivityBundle(signal: AbortSignal): Promise<ActivityBundle>
 }
 
 export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
+  const t = useT();
   const { settings } = useSettings();
   const search = useLocationSearch();
   const { data, error, loading, refresh } = usePolling(fetchActivityBundle, 0);
@@ -308,8 +313,8 @@ export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
   const title = segment === 'parking' ? 'Parking' : segment === 'sentry' ? 'Sentry' : 'Trips';
   const drivesSubtitle =
     filtersActive || visibleTrips.length !== trips.length
-      ? `${visibleTrips.length} of ${trips.length} trip${trips.length === 1 ? '' : 's'}`
-      : `${trips.length} trip${trips.length === 1 ? '' : 's'}`;
+      ? t('trips.countOf', { shown: visibleTrips.length, total: trips.length })
+      : t('trips.countAll', { total: trips.length });
   const subtitle = !data
     ? 'History'
     : segment === 'drives'
@@ -334,7 +339,7 @@ export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
                   <HapticButton
                     class="link-btn"
                     onClick={() => updateFilters(DEFAULT_TRIP_FILTERS)}
-                    aria-label="Clear filters"
+                    aria-label={t('trips.clearFilters')}
                   >
                     Clear
                   </HapticButton>
@@ -352,7 +357,7 @@ export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
 
         <div class="activity-toolbar stack-sm">
           <SegmentedControl
-            options={SEGMENT_OPTIONS}
+            options={SEGMENT_OPTIONS.map((o) => ({ value: o.value, label: t(o.labelKey) }))}
             value={segment}
             onChange={(next) => navigate(routeForSegment(next), true)}
             ariaLabel="Activity section"
@@ -360,7 +365,7 @@ export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
 
           {segment === 'sentry' && data && sentryEvents.length > 0 && (
             <SegmentedControl
-              options={SENTRY_FILTER_OPTIONS}
+              options={SENTRY_FILTER_OPTIONS.map((o) => ({ value: o.value, label: t(o.labelKey) }))}
               value={sentryFilter}
               onChange={setSentryFilter}
               ariaLabel="Filter Sentry events"
@@ -369,9 +374,9 @@ export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
 
           {segment === 'sentry' && parkingFilterId !== null && (
             <div class="hint-banner">
-              <span>Showing Sentry events from one parking session.</span>
+              <span>{t('trips.showingParkingSentry')}</span>
               <HapticButton class="hint-banner__cta" onClick={() => navigate(ROUTES.sentry, true)}>
-                Show all
+                {t('common.any')}
               </HapticButton>
             </div>
           )}
@@ -385,20 +390,20 @@ export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
           </div>
         )}
 
-        {error && !data && <ErrorState message="Could not load activity." onRetry={refresh} />}
+        {error && !data && <ErrorState message={t('trips.loadError')} onRetry={refresh} />}
 
         {/* --- Drives segment --- */}
         {data && segment === 'drives' && trips.length === 0 && (
-          <EmptyState title="No trips yet" description="Trips appear here after your next drive." />
+          <EmptyState title={t('trips.noTrips')} description={t('trips.noTripsDesc')} />
         )}
 
         {data && segment === 'drives' && trips.length > 0 && visibleTrips.length === 0 && (
           <div class="stack-sm">
-            <EmptyState title="No matching trips" description="Try another filter or clear your filters." />
+            <EmptyState title={t('trips.noMatching')} description={t('trips.noMatchingDesc')} />
             {(filtersActive || filters.sort !== 'newest') && (
               <div class="filter-empty-reset">
                 <HapticButton class="btn" onClick={() => updateFilters(DEFAULT_TRIP_FILTERS)}>
-                  Reset filters
+                  {t('trips.clearFilters')}
                 </HapticButton>
               </div>
             )}
@@ -447,7 +452,7 @@ export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
                           {showAssisted && hasAssisted && typeof trip.assisted_pct === 'number' && (
                             <Badge tone="accent">{formatNumber(trip.assisted_pct, '%', 0)} assisted</Badge>
                           )}
-                          {trip.status === 'open' && <Badge tone="ok">In progress</Badge>}
+                          {trip.status === 'open' && <Badge tone="ok">{t('trips.inProgress')}</Badge>}
                         </div>
                       </div>
                     </div>
@@ -465,12 +470,12 @@ export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
                       )}
                       {showAssisted && hasAssisted && (
                         <span>
-                          Assisted {formatNumber(trip.assisted_km, 'km', 1)}
+                          {t('trips.assisted')} {formatNumber(trip.assisted_km, 'km', 1)}
                           {typeof trip.assisted_pct === 'number' ? ` (${formatNumber(trip.assisted_pct, '%', 0)})` : ''}
                         </span>
                       )}
                       {showAssisted && !hasAssisted && trip.assisted_reset_detected === 1 && (
-                        <span>Assisted unknown (counter reset)</span>
+                        <span>{t('trips.assistedUnknown')}</span>
                       )}
                       <span>
                         Speed{' '}
@@ -485,7 +490,7 @@ export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
 
                     {hasCoords && (
                       <div class="trip-map-toggle">
-                        <span>{isOpen ? 'Hide route map' : 'Show route map'}</span>
+                        <span>{isOpen ? t('trips.hideRoute') : t('trips.showRoute')}</span>
                         <svg
                           class={isOpen ? 'trip-map-toggle__icon trip-map-toggle__icon--open' : 'trip-map-toggle__icon'}
                           width="14"
@@ -512,10 +517,7 @@ export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
 
         {/* --- Parking drain segment --- */}
         {data && segment === 'parking' && parking.length === 0 && (
-          <EmptyState
-            title="No parking sessions yet"
-            description="Idle drain sessions appear here between drives and charges."
-          />
+          <EmptyState title={t('trips.noParking')} description={t('trips.noParkingDesc')} />
         )}
 
         {data && segment === 'parking' && parking.length > 0 && (
@@ -545,9 +547,9 @@ export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
                           : MISSING}
                       </span>
                       <div class="list-card__badges">
-                        <Badge tone={causeTone(cause)}>{PARKING_CAUSE_LABEL[cause]}</Badge>
-                        {session.status === 'open' && <Badge tone="ok">Parked now</Badge>}
-                        {session.low_confidence && <Badge tone="neutral">Estimated</Badge>}
+                        <Badge tone={causeTone(cause)}>{parkingCauseLabel(cause)}</Badge>
+                        {session.status === 'open' && <Badge tone="ok">{t('trips.parkedNow')}</Badge>}
+                        {session.low_confidence && <Badge tone="neutral">{t('trips.estimated')}</Badge>}
                       </div>
                     </div>
                   </div>
@@ -592,14 +594,11 @@ export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
 
         {/* --- Sentry event log segment --- */}
         {data && segment === 'sentry' && sentryEvents.length === 0 && (
-          <EmptyState
-            title="No Sentry events yet"
-            description="Sentry Aware and Panic events will appear here with time and location."
-          />
+          <EmptyState title={t('trips.noSentry')} description={t('trips.noSentryDesc')} />
         )}
 
         {data && segment === 'sentry' && sentryEvents.length > 0 && filteredSentry.length === 0 && (
-          <EmptyState title="No matching Sentry events" description="Try another filter to see all events." />
+          <EmptyState title={t('trips.noMatchingSentry')} description={t('trips.noMatchingSentryDesc')} />
         )}
 
         {data && segment === 'sentry' && filteredSentry.length > 0 && (

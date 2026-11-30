@@ -165,6 +165,10 @@ export const MIGRATIONS: readonly string[] = [
   CREATE INDEX IF NOT EXISTS notification_log_type_sent ON notification_log (type, sent_at);
   CREATE INDEX IF NOT EXISTS notification_log_sent ON notification_log (sent_at);
   `,
+  // Schema v6 (0.6.0): locale for per-subscription push notification language.
+  `
+  ALTER TABLE push_subscriptions ADD COLUMN locale TEXT;
+  `,
 ];
 
 export function openAuthDatabase(dataDir: string): DatabaseSync {

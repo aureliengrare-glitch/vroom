@@ -1,3 +1,4 @@
+import { isLanguagePref } from '../../shared/i18n/locales.ts';
 import {
   NOTIFICATION_TYPES,
   type NotificationPrefsPatch,
@@ -32,6 +33,7 @@ const KEYS = new Set<string>([
   'homeRadiusM',
   'tireLowPressureBar',
   'haptics',
+  'language',
   'notifications',
 ]);
 
@@ -182,6 +184,13 @@ export function validateSettingsPatch(body: unknown): SettingsValidation {
       case 'haptics': {
         if (typeof value !== 'boolean') return { ok: false, reason: 'haptics must be a boolean' };
         patch.haptics = value;
+        break;
+      }
+      case 'language': {
+        if (!isLanguagePref(value)) {
+          return { ok: false, reason: 'language must be auto or a supported locale' };
+        }
+        patch.language = value;
         break;
       }
       case 'notifications': {

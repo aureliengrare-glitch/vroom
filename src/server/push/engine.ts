@@ -11,6 +11,7 @@ import type { AlertsResponse, LatestResponse, SentryResponse } from '../../share
 import type { Logger } from '../logger.ts';
 import type { UpstreamClient } from '../proxy/upstream.ts';
 import type { SettingsStore } from '../settings/store.ts';
+import { type PushI18n, payloadForSubscription } from './localize.ts';
 import { deliverPushToSubscriptions } from './routes.ts';
 import type { PushStore } from './store.ts';
 import type { WeatherClient } from './weather.ts';
@@ -52,6 +53,8 @@ export interface NotificationCandidate {
   type: NotificationType;
   eventKey: string;
   payload: PushPayload;
+  /** Structured copy used to localize at delivery; English `payload` stays for tests. */
+  i18n?: PushI18n;
   urgency: PushUrgency;
   /** True for Sentry Panic (can bypass quiet hours independently of Aware). */
   isSentryPanic?: boolean;
@@ -249,6 +252,11 @@ export class NotificationEngine {
               url: '/?sheet=security',
               tag: 'vroom-car-unlocked',
             },
+            i18n: {
+              titleKey: 'push.carUnlockedTitle',
+              bodyKey: 'push.carUnlockedBody',
+              bodyVars: { mins },
+            },
           });
         }
       } else if (status.locked?.value === true || !parked) {
@@ -279,6 +287,11 @@ export class NotificationEngine {
                   : 'Your vehicle is parked at home and unplugged.',
               url: '/',
               tag: 'vroom-not-plugged-in',
+            },
+            i18n: {
+              titleKey: 'push.notPluggedTitle',
+              bodyKey: soc !== null ? 'push.notPluggedBodySoc' : 'push.notPluggedBody',
+              ...(soc !== null ? { bodyVars: { soc: Math.round(soc) } } : {}),
             },
           });
         }
@@ -320,6 +333,18 @@ export class NotificationEngine {
               url: '/charging',
               tag: 'vroom-charge-finished',
             },
+            i18n: {
+              titleKey: 'push.chargeCompleteTitle',
+              bodyKey:
+                soc !== null && limit !== null
+                  ? 'push.chargeCompleteBodySoc'
+                  : soc !== null
+                    ? 'push.chargeCompleteBodySocOnly'
+                    : 'push.chargeCompleteBody',
+              ...(soc !== null
+                ? { bodyVars: { soc: Math.round(soc), ...(limit !== null ? { limit: Math.round(limit) } : {}) } }
+                : {}),
+            },
           });
         } else if (isInterrupted) {
           candidates.push({
@@ -334,6 +359,14 @@ export class NotificationEngine {
                   : 'Charging stopped before reaching the charge limit.',
               url: '/charging',
               tag: 'vroom-charge-finished',
+            },
+            i18n: {
+              titleKey: 'push.chargeInterruptedTitle',
+              bodyKey:
+                soc !== null && limit !== null ? 'push.chargeInterruptedBody' : 'push.chargeInterruptedBodyGeneric',
+              ...(soc !== null && limit !== null
+                ? { bodyVars: { soc: Math.round(soc), limit: Math.round(limit) } }
+                : {}),
             },
           });
         }
@@ -358,6 +391,11 @@ export class NotificationEngine {
             body: `${names} ${tireCheck.corners.length === 1 ? 'is' : 'are'} below target pressure.`,
             url: '/?sheet=tires',
             tag: 'vroom-tire-low',
+          },
+          i18n: {
+            titleKey: tireCheck.hard ? 'push.tireAlertTitle' : 'push.tireLowTitle',
+            bodyKey: tireCheck.corners.length === 1 ? 'push.tireLowBodyOne' : 'push.tireLowBodyOther',
+            nameList: { kind: 'tire', ids: tireCheck.corners },
           },
         });
       } else if (
@@ -390,6 +428,12 @@ export class NotificationEngine {
               body: `${forecast.maxProbabilityPercent}% chance of rain soon — open: ${list}.`,
               url: '/?sheet=security',
               tag: 'vroom-windows-rain',
+            },
+            i18n: {
+              titleKey: 'push.windowsRainTitle',
+              bodyKey: 'push.windowsRainBody',
+              bodyVars: { percent: forecast.maxProbabilityPercent },
+              nameList: { kind: 'window', ids: openWin },
             },
           });
         }
@@ -455,6 +499,10 @@ export class NotificationEngine {
                 url: `/sentry?event=${ev.id}`,
                 tag: isPanic ? 'vroom-sentry-panic' : 'vroom-sentry-aware',
               },
+              i18n: {
+                titleKey: isPanic ? 'push.sentryPanicTitle' : 'push.sentryAwareTitle',
+                bodyKey: nearHome ? 'push.sentryBodyHome' : 'push.sentryBody',
+              },
             });
           }
         }
@@ -488,6 +536,11 @@ export class NotificationEngine {
                 body: alertLabel(alert.name),
                 url: '/?sheet=software',
                 tag: `vroom-alert-${alert.id}`,
+              },
+              i18n: {
+                titleKey: 'push.vehicleAlertTitle',
+                bodyKey: 'push.vehicleAlertTitle',
+                alertName: alert.name,
               },
             });
           }
@@ -525,9 +578,10 @@ export class NotificationEngine {
         const currentSubs = store.listSubscriptions();
         if (currentSubs.length === 0) break;
 
+        const languagePref = settings.language;
         const res = await deliverPushToSubscriptions(
           currentSubs,
-          cand.payload,
+          (sub) => payloadForSubscription(cand.payload, cand.i18n, languagePref, sub.locale),
           { sender: this.#deps.sender, store, logger: this.#deps.logger, now: this.#now },
           { urgency: cand.urgency, ttlSeconds: 3600, topic: cand.payload.tag },
         );

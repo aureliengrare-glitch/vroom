@@ -3,22 +3,25 @@
  * a friendly label, everything else is humanised from the camel-case name.
  */
 
-const ALERT_LABELS: Record<string, string> = {
-  TirePressureLow: 'Low tire pressure',
-  LowTirePressure: 'Low tire pressure',
-  TirePressureSoftWarning: 'Tire pressure slightly low',
-  TirePressureHardWarning: 'Tire pressure very low: check now',
-  ChargePortDoorOpen: 'Charge port door open',
-  BatteryHeaterOn: 'Battery heating',
-  CabinOverheatProtection: 'Cabin overheat protection active',
-  SoftwareUpdateAvailable: 'Software update available',
-  LowBattery: 'Low battery',
-  LowCharge: 'Low charge',
+import type { LocaleId } from './i18n/locales.ts';
+import { getActiveLocale, type MessageKey, t } from './i18n/runtime.ts';
+
+const ALERT_KEYS: Record<string, MessageKey> = {
+  TirePressureLow: 'alerts.TirePressureLow',
+  LowTirePressure: 'alerts.LowTirePressure',
+  TirePressureSoftWarning: 'alerts.TirePressureSoftWarning',
+  TirePressureHardWarning: 'alerts.TirePressureHardWarning',
+  ChargePortDoorOpen: 'alerts.ChargePortDoorOpen',
+  BatteryHeaterOn: 'alerts.BatteryHeaterOn',
+  CabinOverheatProtection: 'alerts.CabinOverheatProtection',
+  SoftwareUpdateAvailable: 'alerts.SoftwareUpdateAvailable',
+  LowBattery: 'alerts.LowBattery',
+  LowCharge: 'alerts.LowCharge',
 };
 
-export function alertLabel(name: string): string {
-  const known = ALERT_LABELS[name];
-  if (known) return known;
+export function alertLabel(name: string, locale: LocaleId = getActiveLocale()): string {
+  const key = ALERT_KEYS[name];
+  if (key) return t(key, undefined, locale);
   const words = name
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
     .replace(/[_-]+/g, ' ')

@@ -9,6 +9,7 @@ import {
 } from '../../shared/settings.ts';
 import { apiGetSettings, apiSaveChargeCost, apiSaveSettings } from '../api.ts';
 import { setHapticsEnabled } from './haptics.ts';
+import { useI18n } from './i18n.tsx';
 
 export interface SettingsContextValue {
   settings: AppSettings;
@@ -31,6 +32,7 @@ const SettingsContext = createContext<SettingsContextValue>({
 });
 
 export function SettingsProvider({ authenticated, children }: { authenticated: boolean; children: ComponentChildren }) {
+  const { setPref, t } = useI18n();
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [chargeCosts, setChargeCosts] = useState<ChargeCostOverride[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -43,11 +45,12 @@ export function SettingsProvider({ authenticated, children }: { authenticated: b
       setSettings(res.settings);
       setChargeCosts(res.chargeCosts);
       setHapticsEnabled(res.settings.haptics);
+      setPref(res.settings.language);
       setLoaded(true);
     } catch {
-      setError('Could not load settings.');
+      setError(t('common.serverUnreachable'));
     }
-  }, []);
+  }, [setPref, t]);
 
   useEffect(() => {
     if (!authenticated) {
@@ -64,33 +67,42 @@ export function SettingsProvider({ authenticated, children }: { authenticated: b
         setSettings(res.settings);
         setChargeCosts(res.chargeCosts);
         setHapticsEnabled(res.settings.haptics);
+        setPref(res.settings.language);
         setLoaded(true);
         setError(null);
       })
       .catch(() => {
-        if (!ctrl.signal.aborted) setError('Could not load settings.');
+        if (!ctrl.signal.aborted) setError(t('common.serverUnreachable'));
       });
     return () => ctrl.abort();
-  }, [authenticated]);
+  }, [authenticated, setPref, t]);
 
-  const saveSettings = useCallback(async (patch: SettingsPatch): Promise<AppSettings> => {
-    const res = await apiSaveSettings(patch);
-    setSettings(res.settings);
-    setChargeCosts(res.chargeCosts);
-    setHapticsEnabled(res.settings.haptics);
-    setLoaded(true);
-    setError(null);
-    return res.settings;
-  }, []);
+  const saveSettings = useCallback(
+    async (patch: SettingsPatch): Promise<AppSettings> => {
+      const res = await apiSaveSettings(patch);
+      setSettings(res.settings);
+      setChargeCosts(res.chargeCosts);
+      setHapticsEnabled(res.settings.haptics);
+      setPref(res.settings.language);
+      setLoaded(true);
+      setError(null);
+      return res.settings;
+    },
+    [setPref, t],
+  );
 
-  const saveChargeCost = useCallback(async (req: ChargeCostRequest): Promise<void> => {
-    const res = await apiSaveChargeCost(req);
-    setSettings(res.settings);
-    setChargeCosts(res.chargeCosts);
-    setHapticsEnabled(res.settings.haptics);
-    setLoaded(true);
-    setError(null);
-  }, []);
+  const saveChargeCost = useCallback(
+    async (req: ChargeCostRequest): Promise<void> => {
+      const res = await apiSaveChargeCost(req);
+      setSettings(res.settings);
+      setChargeCosts(res.chargeCosts);
+      setHapticsEnabled(res.settings.haptics);
+      setPref(res.settings.language);
+      setLoaded(true);
+      setError(null);
+    },
+    [setPref, t],
+  );
 
   const value = useMemo<SettingsContextValue>(
     () => ({ settings, chargeCosts, loaded, error, reload, saveSettings, saveChargeCost }),

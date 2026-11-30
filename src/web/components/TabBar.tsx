@@ -1,17 +1,19 @@
 import type { JSX } from 'preact';
+import type { MessageKey } from '../../shared/i18n/runtime.ts';
+import { useT } from '../lib/i18n.tsx';
 import { navigate, ROUTES, type RoutePath } from '../router.ts';
 import { HapticButton } from './Haptic.tsx';
 
 interface TabDef {
   path: RoutePath;
-  label: string;
+  labelKey: MessageKey;
   icon: () => JSX.Element;
 }
 
 const TABS: TabDef[] = [
   {
     path: ROUTES.car,
-    label: 'Car',
+    labelKey: 'tabs.car',
     icon: () => (
       <svg
         width="22"
@@ -33,7 +35,7 @@ const TABS: TabDef[] = [
   },
   {
     path: ROUTES.map,
-    label: 'Map',
+    labelKey: 'tabs.map',
     icon: () => (
       <svg
         width="22"
@@ -53,7 +55,7 @@ const TABS: TabDef[] = [
   },
   {
     path: ROUTES.trips,
-    label: 'Trips',
+    labelKey: 'tabs.trips',
     icon: () => (
       <svg
         width="22"
@@ -74,7 +76,7 @@ const TABS: TabDef[] = [
   },
   {
     path: ROUTES.charging,
-    label: 'Charging',
+    labelKey: 'tabs.charging',
     icon: () => (
       <svg
         width="22"
@@ -93,7 +95,7 @@ const TABS: TabDef[] = [
   },
   {
     path: ROUTES.stats,
-    label: 'Stats',
+    labelKey: 'tabs.stats',
     icon: () => (
       <svg
         width="22"
@@ -116,23 +118,24 @@ const TABS: TabDef[] = [
 
 /** Translucent iOS-style bottom tab bar, using buttons so iOS switch haptics fire on tap. */
 export function TabBar({ route }: { route: RoutePath }) {
+  const t = useT();
   return (
-    <nav class="tabbar" aria-label="Main navigation">
-      {TABS.map((t) => {
+    <nav class="tabbar" aria-label={t('tabs.nav')}>
+      {TABS.map((tab) => {
         const active =
-          route === t.path ||
-          (t.path === ROUTES.charging && route === ROUTES.charges) ||
-          (t.path === ROUTES.trips && (route === ROUTES.parking || route === ROUTES.sentry));
+          route === tab.path ||
+          (tab.path === ROUTES.charging && route === ROUTES.charges) ||
+          (tab.path === ROUTES.trips && (route === ROUTES.parking || route === ROUTES.sentry));
         return (
           <HapticButton
-            key={t.path}
+            key={tab.path}
             wrapClassName="tab-wrap"
             class={active ? 'tab tab--active' : 'tab'}
             aria-current={active ? 'page' : undefined}
-            onClick={() => navigate(t.path)}
+            onClick={() => navigate(tab.path)}
           >
-            <span class="tab__icon">{t.icon()}</span>
-            <span class="tab__label">{t.label}</span>
+            <span class="tab__icon">{tab.icon()}</span>
+            <span class="tab__label">{t(tab.labelKey)}</span>
           </HapticButton>
         );
       })}

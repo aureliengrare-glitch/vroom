@@ -5,7 +5,7 @@ import { onUnauthenticated } from './api.ts';
 import { getAuthStatus } from './auth.ts';
 import { TabBar } from './components/TabBar.tsx';
 import { ErrorState, OfflineBanner } from './components/Ui.tsx';
-import { configureFormat } from './lib/format.ts';
+import { I18nProvider, useT } from './lib/i18n.tsx';
 import { SettingsProvider } from './lib/settings-context.tsx';
 import { navigate, ROUTES, useRoute } from './router.ts';
 import { ChargesView } from './views/Charges.tsx';
@@ -18,7 +18,6 @@ import { StatsView } from './views/Stats.tsx';
 import { TripsView } from './views/Trips.tsx';
 
 export function App() {
-  const route = useRoute();
   const [auth, setAuth] = useState<AuthStatus | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
 
@@ -26,10 +25,9 @@ export function App() {
     setBootError(null);
     try {
       const status = await getAuthStatus();
-      configureFormat({ locale: status.locale, timeZone: status.timeZone });
       setAuth(status);
     } catch {
-      setBootError('Could not reach the server.');
+      setBootError('server');
     }
   }, []);
 
@@ -82,12 +80,41 @@ export function App() {
     navigate(ROUTES.login, true);
   }, []);
 
+  return (
+    <I18nProvider timeZone={auth?.timeZone ?? DEFAULT_TIME_ZONE}>
+      <AppShell
+        auth={auth}
+        bootError={bootError}
+        loadAuth={loadAuth}
+        onAuthSuccess={handleAuthSuccess}
+        onLogout={handleLogout}
+      />
+    </I18nProvider>
+  );
+}
+
+function AppShell({
+  auth,
+  bootError,
+  loadAuth,
+  onAuthSuccess,
+  onLogout,
+}: {
+  auth: AuthStatus | null;
+  bootError: string | null;
+  loadAuth: () => Promise<void>;
+  onAuthSuccess: () => Promise<void>;
+  onLogout: () => void;
+}) {
+  const route = useRoute();
+  const t = useT();
+
   if (bootError && !auth) {
     return (
       <div class="shell">
         <OfflineBanner />
         <div class="view view--center">
-          <ErrorState message={bootError} onRetry={loadAuth} />
+          <ErrorState message={t('common.serverUnreachable')} onRetry={loadAuth} />
         </div>
       </div>
     );
@@ -98,7 +125,7 @@ export function App() {
       <div class="shell">
         <OfflineBanner />
         <div class="view view--center">
-          <output class="boot-spinner" aria-label="Loading" />
+          <output class="boot-spinner" aria-label={t('common.loading')} />
         </div>
       </div>
     );
@@ -108,7 +135,7 @@ export function App() {
     return (
       <div class="shell">
         <OfflineBanner />
-        <SetupView appName={auth.appName} setupRequired={auth.setupRequired} onSuccess={handleAuthSuccess} />
+        <SetupView appName={auth.appName} setupRequired={auth.setupRequired} onSuccess={onAuthSuccess} />
       </div>
     );
   }
@@ -117,7 +144,7 @@ export function App() {
     return (
       <div class="shell">
         <OfflineBanner />
-        <LoginView appName={auth.appName} onSuccess={handleAuthSuccess} />
+        <LoginView appName={auth.appName} onSuccess={onAuthSuccess} />
       </div>
     );
   }
@@ -137,7 +164,7 @@ export function App() {
           {isActivity && <TripsView route={route} />}
           {isCharging && <ChargesView />}
           {route === ROUTES.stats && <StatsView />}
-          {isSettings && <SettingsView authStatus={auth} onLogout={handleLogout} />}
+          {isSettings && <SettingsView authStatus={auth} onLogout={onLogout} />}
         </main>
         {!isSettings && <TabBar route={route} />}
       </div>

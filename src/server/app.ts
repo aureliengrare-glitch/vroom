@@ -104,6 +104,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
       sender: deps.pushSender,
       logger: deps.logger,
       now,
+      languagePref: () => deps.settings.get().language,
     }),
   );
   app.route('/api', proxyRoutes(deps.upstream));

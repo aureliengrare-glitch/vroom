@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { hasHome } from '../../shared/charging.ts';
+import type { MessageKey } from '../../shared/i18n/runtime.ts';
 import type { AppSettings } from '../../shared/settings.ts';
 import type { Trip } from '../../shared/upstream-types.ts';
 import { listAvailableCountries, type TripCountries } from '../lib/country.ts';
+import { useT } from '../lib/i18n.tsx';
 import {
   type AssistedFilter,
   activeFilterCount,
@@ -22,86 +24,86 @@ import {
 import { navigate, ROUTES } from '../router.ts';
 import { HapticButton } from './Haptic.tsx';
 import { Sheet } from './Sheet.tsx';
-import { SegmentedControl, type SegmentOption } from './Ui.tsx';
+import { SegmentedControl } from './Ui.tsx';
 
-type Opt<T> = { value: T; label: string };
+type Opt<T> = { value: T; labelKey: MessageKey };
 
 const SORT_OPTIONS: readonly Opt<TripSort>[] = [
-  { value: 'newest', label: 'Newest' },
-  { value: 'oldest', label: 'Oldest' },
-  { value: 'distance', label: 'Longest distance' },
-  { value: 'duration', label: 'Longest duration' },
-  { value: 'efficiency', label: 'Most efficient' },
+  { value: 'newest', labelKey: 'filters.newest' },
+  { value: 'oldest', labelKey: 'filters.oldest' },
+  { value: 'distance', labelKey: 'filters.longestDistance' },
+  { value: 'duration', labelKey: 'filters.longestDuration' },
+  { value: 'efficiency', labelKey: 'filters.mostEfficient' },
 ];
 
 const RANGE_OPTIONS: readonly Opt<DateRangePreset | null>[] = [
-  { value: null, label: 'Any' },
-  { value: '7d', label: '7 days' },
-  { value: '30d', label: '30 days' },
-  { value: 'month', label: 'This month' },
-  { value: 'year', label: 'This year' },
-  { value: 'custom', label: 'Custom' },
+  { value: null, labelKey: 'filters.any' },
+  { value: '7d', labelKey: 'filters.last7' },
+  { value: '30d', labelKey: 'filters.last30' },
+  { value: 'month', labelKey: 'filters.thisMonth' },
+  { value: 'year', labelKey: 'filters.thisYear' },
+  { value: 'custom', labelKey: 'filters.custom' },
 ];
 
 const DURATION_OPTIONS: readonly Opt<DurationBucket | null>[] = [
-  { value: null, label: 'Any' },
-  { value: 'under15', label: '< 15 min' },
-  { value: '15-60', label: '15–60 min' },
-  { value: '1-3h', label: '1–3 h' },
-  { value: 'over3h', label: '3 h+' },
+  { value: null, labelKey: 'filters.any' },
+  { value: 'under15', labelKey: 'filters.under15' },
+  { value: '15-60', labelKey: 'filters.from15to60' },
+  { value: '1-3h', labelKey: 'filters.from1to3h' },
+  { value: 'over3h', labelKey: 'filters.over3h' },
 ];
 
 const DISTANCE_OPTIONS: readonly Opt<DistanceBucket | null>[] = [
-  { value: null, label: 'Any' },
-  { value: 'under10', label: '< 10 km' },
-  { value: '10-50', label: '10–50 km' },
-  { value: '50-150', label: '50–150 km' },
-  { value: 'over150', label: '150+ km' },
+  { value: null, labelKey: 'filters.any' },
+  { value: 'under10', labelKey: 'filters.under10' },
+  { value: '10-50', labelKey: 'filters.from10to50' },
+  { value: '50-150', labelKey: 'filters.from50to150' },
+  { value: 'over150', labelKey: 'filters.over150' },
 ];
 
-const WHEN_OPTIONS: readonly SegmentOption<'any' | DayOfWeekFilter>[] = [
-  { value: 'any', label: 'Any' },
-  { value: 'weekday', label: 'Weekday' },
-  { value: 'weekend', label: 'Weekend' },
+const WHEN_OPTIONS: readonly Opt<'any' | DayOfWeekFilter>[] = [
+  { value: 'any', labelKey: 'filters.any' },
+  { value: 'weekday', labelKey: 'filters.weekday' },
+  { value: 'weekend', labelKey: 'filters.weekend' },
 ];
 
-const LIGHT_OPTIONS: readonly SegmentOption<'any' | TimeOfDayFilter>[] = [
-  { value: 'any', label: 'Any' },
-  { value: 'day', label: 'Day' },
-  { value: 'night', label: 'Night' },
+const LIGHT_OPTIONS: readonly Opt<'any' | TimeOfDayFilter>[] = [
+  { value: 'any', labelKey: 'filters.any' },
+  { value: 'day', labelKey: 'filters.day' },
+  { value: 'night', labelKey: 'filters.night' },
 ];
 
 const EFFICIENCY_OPTIONS: readonly Opt<EfficiencyBucket | null>[] = [
-  { value: null, label: 'Any' },
-  { value: 'under150', label: '< 150 Wh/km' },
-  { value: '150-200', label: '150–200 Wh/km' },
-  { value: 'over200', label: '> 200 Wh/km' },
+  { value: null, labelKey: 'filters.any' },
+  { value: 'under150', labelKey: 'filters.under150' },
+  { value: '150-200', labelKey: 'filters.from150to200' },
+  { value: 'over200', labelKey: 'filters.over200' },
 ];
 
 const ASSISTED_OPTIONS: readonly Opt<AssistedFilter | null>[] = [
-  { value: null, label: 'Any' },
-  { value: 'yes', label: 'With' },
-  { value: 'no', label: 'Without' },
-  { value: 'mostly', label: 'Mostly (≥ 50%)' },
+  { value: null, labelKey: 'filters.any' },
+  { value: 'yes', labelKey: 'filters.withAssisted' },
+  { value: 'no', labelKey: 'filters.withoutAssisted' },
+  { value: 'mostly', labelKey: 'filters.mostlyAssisted' },
 ];
 
 const HOME_OPTIONS: readonly Opt<HomePlaceFilter | null>[] = [
-  { value: null, label: 'Any' },
-  { value: 'home_any', label: 'Either end' },
-  { value: 'home_start', label: 'From home' },
-  { value: 'home_end', label: 'To home' },
+  { value: null, labelKey: 'filters.any' },
+  { value: 'home_any', labelKey: 'filters.homeEither' },
+  { value: 'home_start', labelKey: 'filters.homeStart' },
+  { value: 'home_end', labelKey: 'filters.homeEnd' },
 ];
 
 const TEMP_OPTIONS: readonly Opt<TempBucket | null>[] = [
-  { value: null, label: 'Any' },
-  { value: 'cold', label: 'Cold (< 10 °C)' },
-  { value: 'mild', label: 'Mild (10–25 °C)' },
-  { value: 'hot', label: 'Hot (> 25 °C)' },
+  { value: null, labelKey: 'filters.any' },
+  { value: 'cold', labelKey: 'filters.cold' },
+  { value: 'mild', labelKey: 'filters.mild' },
+  { value: 'hot', labelKey: 'filters.hot' },
 ];
 
-const HIGHWAY_OPTIONS: readonly SegmentOption<'any' | 'highway'>[] = [
-  { value: 'any', label: 'Any' },
-  { value: 'highway', label: 'Highway only' },
+const HIGHWAY_OPTIONS: readonly Opt<'any' | 'highway'>[] = [
+  { value: 'any', labelKey: 'filters.any' },
+  { value: 'highway', labelKey: 'filters.highwayOnly' },
 ];
 
 function OptionChips<T extends string | null>({
@@ -115,6 +117,7 @@ function OptionChips<T extends string | null>({
   onChange: (next: T) => void;
   ariaLabel: string;
 }) {
+  const t = useT();
   return (
     <fieldset class="filter-options" aria-label={ariaLabel}>
       {options.map((opt) => {
@@ -126,7 +129,7 @@ function OptionChips<T extends string | null>({
             aria-pressed={active}
             onClick={() => onChange(opt.value)}
           >
-            {opt.label}
+            {t(opt.labelKey)}
           </HapticButton>
         );
       })}
@@ -155,6 +158,7 @@ export function TripFiltersSheet({
   onReset: () => void;
   onClose: () => void;
 }) {
+  const t = useT();
   const [draft, setDraft] = useState<TripFilters>(filters);
 
   useEffect(() => {
@@ -195,16 +199,16 @@ export function TripFiltersSheet({
   return (
     <Sheet
       open={open}
-      title="Filter & sort"
+      title={t('filters.title')}
       subtitle={subtitle}
       onClose={onClose}
       footer={
         <div class="filter-sheet-footer">
           <HapticButton class="btn filter-sheet-footer__btn" disabled={!hasDraftChangesOrActive} onClick={handleReset}>
-            Reset
+            {t('filters.reset')}
           </HapticButton>
           <HapticButton class="btn btn--primary filter-sheet-footer__btn" onClick={handleApply}>
-            Apply
+            {t('filters.apply')}
           </HapticButton>
         </div>
       }
@@ -212,9 +216,9 @@ export function TripFiltersSheet({
       <div class="stack">
         <section class="filter-group">
           <div class="filter-group__header">
-            <span class="sheet-section-label">Quick filters</span>
+            <span class="sheet-section-label">{t('filters.quick')}</span>
           </div>
-          <fieldset class="filter-bar" aria-label="Quick trip filters">
+          <fieldset class="filter-bar" aria-label={t('filters.quickHint')}>
             <HapticButton
               class={draft.range === '7d' ? 'chip-btn filter-chip filter-chip--active' : 'chip-btn filter-chip'}
               aria-pressed={draft.range === '7d'}
@@ -262,19 +266,19 @@ export function TripFiltersSheet({
 
         <section class="filter-group">
           <div class="filter-group__header">
-            <span class="sheet-section-label">Sort</span>
+            <span class="sheet-section-label">{t('filters.sort')}</span>
           </div>
           <OptionChips
             options={SORT_OPTIONS}
             value={draft.sort}
             onChange={(sort) => setDraft((prev) => ({ ...prev, sort }))}
-            ariaLabel="Sort trips"
+            ariaLabel={t('filters.sortHint')}
           />
         </section>
 
         <section class="filter-group">
           <div class="filter-group__header">
-            <span class="sheet-section-label">Period</span>
+            <span class="sheet-section-label">{t('filters.period')}</span>
           </div>
           <OptionChips
             options={RANGE_OPTIONS}
@@ -287,12 +291,12 @@ export function TripFiltersSheet({
                 to: range === 'custom' ? prev.to : null,
               }))
             }
-            ariaLabel="Filter by period"
+            ariaLabel={t('filters.periodHint')}
           />
           {draft.range === 'custom' && (
             <div class="grid-2 filter-date-row">
               <label class="field">
-                <span class="field__label">From</span>
+                <span class="field__label">{t('filters.from')}</span>
                 <input
                   type="date"
                   value={draft.from ?? ''}
@@ -304,7 +308,7 @@ export function TripFiltersSheet({
                 />
               </label>
               <label class="field">
-                <span class="field__label">To</span>
+                <span class="field__label">{t('filters.to')}</span>
                 <input
                   type="date"
                   value={draft.to ?? ''}
@@ -321,93 +325,93 @@ export function TripFiltersSheet({
 
         <section class="filter-group">
           <div class="filter-group__header">
-            <span class="sheet-section-label">Duration</span>
+            <span class="sheet-section-label">{t('filters.duration')}</span>
           </div>
           <OptionChips
             options={DURATION_OPTIONS}
             value={draft.duration}
             onChange={(duration) => setDraft((prev) => ({ ...prev, duration }))}
-            ariaLabel="Filter by duration"
+            ariaLabel={t('filters.durationHint')}
           />
         </section>
 
         <section class="filter-group">
           <div class="filter-group__header">
-            <span class="sheet-section-label">Distance</span>
+            <span class="sheet-section-label">{t('filters.distance')}</span>
           </div>
           <OptionChips
             options={DISTANCE_OPTIONS}
             value={draft.distance}
             onChange={(distance) => setDraft((prev) => ({ ...prev, distance }))}
-            ariaLabel="Filter by distance"
+            ariaLabel={t('filters.distanceHint')}
           />
         </section>
 
         <section class="filter-group">
           <div class="filter-group__header">
-            <span class="sheet-section-label">Day</span>
+            <span class="sheet-section-label">{t('filters.day')}</span>
           </div>
           <SegmentedControl
-            options={WHEN_OPTIONS}
+            options={WHEN_OPTIONS.map((o) => ({ value: o.value, label: t(o.labelKey) }))}
             value={draft.when ?? 'any'}
             onChange={(val) => setDraft((prev) => ({ ...prev, when: val === 'any' ? null : val }))}
-            ariaLabel="Filter by weekday or weekend"
+            ariaLabel={t('filters.dayHint')}
           />
         </section>
 
         <section class="filter-group">
           <div class="filter-group__header">
-            <span class="sheet-section-label">Time of day</span>
-            <span class="filter-group__hint">Day 07:00–19:00</span>
+            <span class="sheet-section-label">{t('filters.timeOfDay')}</span>
+            <span class="filter-group__hint">{t('filters.timeHint')}</span>
           </div>
           <SegmentedControl
-            options={LIGHT_OPTIONS}
+            options={LIGHT_OPTIONS.map((o) => ({ value: o.value, label: t(o.labelKey) }))}
             value={draft.light ?? 'any'}
             onChange={(val) => setDraft((prev) => ({ ...prev, light: val === 'any' ? null : val }))}
-            ariaLabel="Filter by day or night"
+            ariaLabel={t('filters.timeHint')}
           />
         </section>
 
         <section class="filter-group">
           <div class="filter-group__header">
-            <span class="sheet-section-label">Efficiency</span>
+            <span class="sheet-section-label">{t('filters.efficiency')}</span>
           </div>
           <OptionChips
             options={EFFICIENCY_OPTIONS}
             value={draft.efficiency}
             onChange={(efficiency) => setDraft((prev) => ({ ...prev, efficiency }))}
-            ariaLabel="Filter by efficiency"
+            ariaLabel={t('filters.efficiencyHint')}
           />
         </section>
 
         {showAssisted && (
           <section class="filter-group">
             <div class="filter-group__header">
-              <span class="sheet-section-label">Assisted driving</span>
+              <span class="sheet-section-label">{t('filters.assisted')}</span>
             </div>
             <OptionChips
               options={ASSISTED_OPTIONS}
               value={draft.assisted}
               onChange={(assisted) => setDraft((prev) => ({ ...prev, assisted }))}
-              ariaLabel="Filter by assisted driving"
+              ariaLabel={t('filters.assistedHint')}
             />
           </section>
         )}
 
         <section class="filter-group">
           <div class="filter-group__header">
-            <span class="sheet-section-label">Home</span>
+            <span class="sheet-section-label">{t('filters.home')}</span>
           </div>
           {homeConfigured ? (
             <OptionChips
               options={HOME_OPTIONS}
               value={draft.place}
               onChange={(place) => setDraft((prev) => ({ ...prev, place }))}
-              ariaLabel="Filter by Home"
+              ariaLabel={t('filters.homeHint')}
             />
           ) : (
             <div class="hint-banner">
-              <span>Home location is not set.</span>
+              <span>{t('filters.homeNotSet')}</span>
               <HapticButton
                 class="hint-banner__cta"
                 onClick={() => {
@@ -423,17 +427,17 @@ export function TripFiltersSheet({
 
         <section class="filter-group">
           <div class="filter-group__header">
-            <span class="sheet-section-label">Country</span>
-            <span class="filter-group__hint">Computed offline</span>
+            <span class="sheet-section-label">{t('filters.country')}</span>
+            <span class="filter-group__hint">{t('filters.computedOffline')}</span>
           </div>
           {countries.length > 0 ? (
-            <fieldset class="country-list" aria-label="Filter by country">
+            <fieldset class="country-list" aria-label={t('filters.countryHint')}>
               <HapticButton
                 class={draft.country === null ? 'country-row country-row--active' : 'country-row'}
                 aria-pressed={draft.country === null}
                 onClick={() => setDraft((prev) => ({ ...prev, country: null }))}
               >
-                <span>Any country</span>
+                <span>{t('filters.anyCountry')}</span>
                 <span class="country-row__count num">{trips.length}</span>
               </HapticButton>
               {countries.map((c) => {
@@ -452,32 +456,32 @@ export function TripFiltersSheet({
               })}
             </fieldset>
           ) : (
-            <p class="field__hint">No country coordinates found in loaded trips.</p>
+            <p class="field__hint">{t('filters.noCountryData')}</p>
           )}
         </section>
 
         <section class="filter-group">
           <div class="filter-group__header">
-            <span class="sheet-section-label">Outside temperature</span>
+            <span class="sheet-section-label">{t('filters.temp')}</span>
           </div>
           <OptionChips
             options={TEMP_OPTIONS}
             value={draft.temp}
             onChange={(temp) => setDraft((prev) => ({ ...prev, temp }))}
-            ariaLabel="Filter by outside temperature"
+            ariaLabel={t('filters.tempHint')}
           />
         </section>
 
         <section class="filter-group">
           <div class="filter-group__header">
-            <span class="sheet-section-label">Highway</span>
-            <span class="filter-group__hint">Avg ≥ 80 or max ≥ 110 km/h</span>
+            <span class="sheet-section-label">{t('filters.highway')}</span>
+            <span class="filter-group__hint">{t('filters.highwayHelp')}</span>
           </div>
           <SegmentedControl
-            options={HIGHWAY_OPTIONS}
+            options={HIGHWAY_OPTIONS.map((o) => ({ value: o.value, label: t(o.labelKey) }))}
             value={draft.highway ? 'highway' : 'any'}
             onChange={(val) => setDraft((prev) => ({ ...prev, highway: val === 'highway' }))}
-            ariaLabel="Filter highway trips"
+            ariaLabel={t('filters.highwayHint')}
           />
         </section>
       </div>

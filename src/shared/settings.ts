@@ -1,10 +1,11 @@
 /**
  * Owner settings kept in the dashboard's own database (not the ingestor): charging prices and
  * currency, the home location used to classify AC sessions, the tire low-pressure threshold,
- * the haptics toggle, and smart notification preferences. Shared so the server validates and
+ * the haptics toggle, the UI language, and smart notification preferences. Shared so the server validates and
  * stores the same shape the UI edits.
  */
 
+import type { LanguagePref } from './i18n/locales.ts';
 import { DEFAULT_NOTIFICATION_PREFS, type NotificationPrefs, type NotificationPrefsPatch } from './notifications.ts';
 
 export interface AppSettings {
@@ -25,6 +26,8 @@ export interface AppSettings {
   tireLowPressureBar: number;
   /** Haptic feedback (iOS switch tick / Android vibrate). Default on. */
   haptics: boolean;
+  /** UI and notification language. `auto` follows the device. */
+  language: LanguagePref;
   /** Smart push notification preferences, thresholds, and quiet hours. */
   notifications: NotificationPrefs;
 }
@@ -47,6 +50,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   homeRadiusM: DEFAULT_HOME_RADIUS_M,
   tireLowPressureBar: DEFAULT_TIRE_LOW_PRESSURE_BAR,
   haptics: true,
+  language: 'auto',
   notifications: DEFAULT_NOTIFICATION_PREFS,
 };
 

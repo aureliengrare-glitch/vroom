@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'preact/hooks';
 import { alertLabel, audienceRank, sortAlerts } from '../../shared/alerts.ts';
+import { type MessageKey, t } from '../../shared/i18n/runtime.ts';
 import {
   type CabinOverheatProtection,
   type ClimateKeeperMode,
@@ -33,8 +34,9 @@ import {
 } from '../components/Ui.tsx';
 import { batteryHealthSeries } from '../lib/aggregate.ts';
 import { formatDateTime, formatMinutes, formatNumber, formatTeslaTimestamp, MISSING } from '../lib/format.ts';
+import { useT } from '../lib/i18n.tsx';
 import { useSettings } from '../lib/settings-context.tsx';
-import { summarizeTires, TIRE_STALE_MS, TIRES_EMPTY_COPY } from '../lib/tires.ts';
+import { summarizeTires, TIRE_STALE_MS, tiresEmptyCopy } from '../lib/tires.ts';
 import { usePolling } from '../lib/use-polling.ts';
 import { navigate, ROUTES, useLocationSearch } from '../router.ts';
 
@@ -43,64 +45,68 @@ const STALE_MS = TIRE_STALE_MS;
 
 type DetailSheet = 'security' | 'climate' | 'tires' | 'battery' | 'software' | null;
 
-const SENTRY_LABELS: Record<SentryState, { label: string; tone: BadgeTone }> = {
-  Off: { label: 'Sentry off', tone: 'neutral' },
-  Idle: { label: 'Sentry idle', tone: 'neutral' },
-  Armed: { label: 'Sentry armed', tone: 'ok' },
-  Aware: { label: 'Sentry aware', tone: 'warn' },
-  Panic: { label: 'Sentry alarm', tone: 'danger' },
-  Quiet: { label: 'Sentry quiet', tone: 'info' },
+const SENTRY_META: Record<SentryState, { key: MessageKey; tone: BadgeTone }> = {
+  Off: { key: 'car.sentryOff', tone: 'neutral' },
+  Idle: { key: 'car.sentryIdle', tone: 'neutral' },
+  Armed: { key: 'car.sentryArmed', tone: 'ok' },
+  Aware: { key: 'car.sentryAware', tone: 'warn' },
+  Panic: { key: 'car.sentryAlarm', tone: 'danger' },
+  Quiet: { key: 'car.sentryQuiet', tone: 'info' },
 };
 
-const GEAR_LABELS: Record<Gear, string> = {
-  P: 'Park',
-  R: 'Reverse',
-  N: 'Neutral',
-  D: 'Drive',
+const GEAR_KEYS: Record<Gear, MessageKey> = {
+  P: 'car.gearPark',
+  R: 'car.gearReverse',
+  N: 'car.gearNeutral',
+  D: 'car.gearDrive',
 };
 
-const CHARGE_STATE_LABELS: Record<string, string> = {
-  Disconnected: 'Unplugged',
-  NoPower: 'Plugged in, no power',
-  Starting: 'Starting charge',
-  Charging: 'Charging',
-  Complete: 'Charge complete',
-  Stopped: 'Charge stopped',
-  Idle: 'Idle',
+const CHARGE_STATE_KEYS: Record<string, MessageKey> = {
+  Disconnected: 'car.unplugged',
+  NoPower: 'car.pluggedNoPower',
+  Starting: 'car.startingCharge',
+  Charging: 'car.charging',
+  Complete: 'car.chargeComplete',
+  Stopped: 'car.chargeStopped',
+  Idle: 'car.idle',
 };
 
-const HVAC_LABELS: Record<HvacPower, { label: string; tone: BadgeTone }> = {
-  Off: { label: 'Climate off', tone: 'neutral' },
-  On: { label: 'Climate on', tone: 'info' },
-  Precondition: { label: 'Preconditioning', tone: 'info' },
-  OverheatProtect: { label: 'Overheat protect', tone: 'warn' },
+const HVAC_META: Record<HvacPower, { key: MessageKey; tone: BadgeTone }> = {
+  Off: { key: 'car.climateOff', tone: 'neutral' },
+  On: { key: 'car.climateOn', tone: 'info' },
+  Precondition: { key: 'car.preconditioning', tone: 'info' },
+  OverheatProtect: { key: 'car.overheatProtect', tone: 'warn' },
 };
 
-const KEEPER_LABELS: Record<ClimateKeeperMode, string> = {
-  Off: 'Off',
-  On: 'Keep Climate',
-  Dog: 'Dog Mode',
-  Party: 'Camp Mode',
+const KEEPER_KEYS: Record<ClimateKeeperMode, MessageKey> = {
+  Off: 'common.off',
+  On: 'car.keepClimate',
+  Dog: 'car.dogMode',
+  Party: 'car.campMode',
 };
 
-const OVERHEAT_LABELS: Record<CabinOverheatProtection, string> = {
-  Off: 'Off',
-  On: 'A/C',
-  FanOnly: 'Fan only',
+const OVERHEAT_KEYS: Record<CabinOverheatProtection, MessageKey> = {
+  Off: 'common.off',
+  On: 'car.ac',
+  FanOnly: 'car.fanOnly',
 };
 
-const DEFROST_LABELS: Record<DefrostMode, string> = {
-  Off: 'Off',
-  Normal: 'On',
-  Max: 'Max defrost',
-  AutoDefog: 'Auto defog',
+const DEFROST_KEYS: Record<DefrostMode, MessageKey> = {
+  Off: 'common.off',
+  Normal: 'common.on',
+  Max: 'car.maxDefrost',
+  AutoDefog: 'car.autoDefog',
 };
 
-const WINDOW_LABELS: Record<WindowState, { label: string; tone: BadgeTone }> = {
-  Closed: { label: 'Closed', tone: 'ok' },
-  PartiallyOpen: { label: 'Partly open', tone: 'warn' },
-  Opened: { label: 'Open', tone: 'danger' },
+const WINDOW_META: Record<WindowState, { key: MessageKey; tone: BadgeTone }> = {
+  Closed: { key: 'common.closed', tone: 'ok' },
+  PartiallyOpen: { key: 'common.partlyOpen', tone: 'warn' },
+  Opened: { key: 'common.open', tone: 'danger' },
 };
+
+function tx(key: string, vars?: Parameters<typeof t>[1]): string {
+  return t(key as MessageKey, vars);
+}
 
 interface CarBundle {
   latest: LatestResponse;
@@ -122,30 +128,33 @@ async function fetchCarBundle(signal: AbortSignal): Promise<CarBundle> {
 }
 
 function chargeStateLabel(detailed: string | null, raw: string | null, isCharging: boolean): string {
-  if (isCharging) return 'Charging';
-  if (detailed && detailed in CHARGE_STATE_LABELS) return CHARGE_STATE_LABELS[detailed] as string;
-  if (raw && raw in CHARGE_STATE_LABELS) return CHARGE_STATE_LABELS[raw] as string;
+  if (isCharging) return t('car.charging');
+  if (detailed && detailed in CHARGE_STATE_KEYS) return t(CHARGE_STATE_KEYS[detailed] as MessageKey);
+  if (raw && raw in CHARGE_STATE_KEYS) return t(CHARGE_STATE_KEYS[raw] as MessageKey);
   return detailed ?? raw ?? MISSING;
 }
 
 function vehicleStatusPill(status: LiveStatus): { label: string; tone: BadgeTone } {
-  if (status.isCharging) return { label: 'Charging', tone: 'ok' };
+  if (status.isCharging) return { label: t('car.charging'), tone: 'ok' };
   const gear = status.gear?.value;
   const speed = status.speedKmh?.value ?? 0;
   if ((gear && gear !== 'P') || speed > 1) {
     return {
-      label: speed > 1 ? `Driving · ${formatNumber(speed, 'km/h', 0)}` : `Driving (${gear ?? ''})`,
+      label:
+        speed > 1
+          ? `${t('car.driving')} · ${formatNumber(speed, 'km/h', 0)}`
+          : t('car.drivingGear', { gear: gear ?? '' }),
       tone: 'info',
     };
   }
-  return { label: 'Parked', tone: 'neutral' };
+  return { label: t('car.parked'), tone: 'neutral' };
 }
 
 function audienceBadge(audiences: string[] | null): { label: string; tone: BadgeTone } | null {
   const rank = audienceRank(audiences);
-  if (rank === 0) return { label: 'Customer', tone: 'warn' };
-  if (rank === 1) return { label: 'Service', tone: 'info' };
-  if (rank === 2) return { label: 'Service fix', tone: 'neutral' };
+  if (rank === 0) return { label: t('car.customer'), tone: 'warn' };
+  if (rank === 1) return { label: t('car.service'), tone: 'info' };
+  if (rank === 2) return { label: t('car.serviceFix'), tone: 'neutral' };
   return null;
 }
 
@@ -153,25 +162,33 @@ function securitySummary(status: LiveStatus): { title: string; subtitle: string;
   const { security } = status;
   if (security.secure === true) {
     return {
-      title: 'Car is secure',
-      subtitle: 'Locked · all doors, trunk, frunk and windows closed',
+      title: t('car.carSecure'),
+      subtitle: t('car.carSecureSub'),
       tone: 'ok',
     };
   }
   if (security.secure === false) {
-    const preview = security.issues.slice(0, 2).join(' · ');
-    const more = security.issues.length > 2 ? ` +${security.issues.length - 2} more` : '';
+    const preview = security.issues
+      .slice(0, 2)
+      .map((k) => tx(k))
+      .join(' · ');
+    const more = security.issues.length > 2 ? t('car.moreIssues', { count: security.issues.length - 2 }) : '';
     return {
-      title: 'Attention needed',
-      subtitle: `${preview}${more}`,
+      title: t('car.attentionNeeded'),
+      subtitle: `${preview}${more ? ` ${more}` : ''}`,
       tone: security.locked?.value === false ? 'danger' : 'warn',
     };
   }
-  const missingList = security.missing.slice(0, 3).join(', ');
-  const more = security.missing.length > 3 ? ` +${security.missing.length - 3}` : '';
+  const missingList = security.missing
+    .slice(0, 3)
+    .map((k) => tx(k))
+    .join(', ');
+  const more = security.missing.length > 3 ? t('car.moreIssues', { count: security.missing.length - 3 }) : '';
   return {
-    title: 'Status incomplete',
-    subtitle: missingList ? `Waiting for ${missingList}${more}` : 'Waiting for vehicle security signals',
+    title: t('car.statusIncomplete'),
+    subtitle: missingList
+      ? t('car.waitingFor', { list: `${missingList}${more ? ` ${more}` : ''}` })
+      : t('car.waitingSecuritySignals'),
     tone: 'neutral',
   };
 }
@@ -181,31 +198,35 @@ function softwareSummary(status: LiveStatus): { label: string; tone: BadgeTone; 
   if (sw.updateInProgress?.value) {
     const pct = sw.installPercent?.value;
     return {
-      label: pct !== null && pct !== undefined ? `Installing ${Math.round(pct)}%` : 'Installing update',
+      label:
+        pct !== null && pct !== undefined
+          ? t('car.installingPct', { pct: Math.round(pct) })
+          : t('car.installingUpdate'),
       tone: 'info',
-      detail: sw.updateVersion?.value ? `Version ${sw.updateVersion.value}` : null,
+      detail: sw.updateVersion?.value ? t('car.versionLabel', { version: sw.updateVersion.value }) : null,
     };
   }
   if (sw.updateAvailable?.value || sw.updateVersion?.value) {
     const dl = sw.downloadPercent?.value;
     const label =
       dl !== null && dl !== undefined && dl < 100
-        ? `Downloading ${Math.round(dl)}%`
+        ? t('car.downloadingPct', { pct: Math.round(dl) })
         : sw.updateVersion?.value
-          ? `Update ${sw.updateVersion.value}`
-          : 'Update available';
+          ? t('car.updateVersion', { version: sw.updateVersion.value })
+          : t('car.updateAvailable');
     return {
       label,
       tone: 'info',
       detail: sw.scheduledStart?.value
-        ? `Scheduled ${formatTeslaTimestamp(sw.scheduledStart.value)}`
-        : 'Ready to install',
+        ? t('car.scheduled', { when: formatTeslaTimestamp(sw.scheduledStart.value) })
+        : t('car.readyToInstall'),
     };
   }
-  return { label: 'Up to date', tone: 'ok', detail: null };
+  return { label: t('car.upToDate'), tone: 'ok', detail: null };
 }
 
 export function LiveView({ appName }: { appName: string }) {
+  const t = useT();
   const { settings } = useSettings();
   const search = useLocationSearch();
   const { data, error, loading, refresh } = usePolling(fetchCarBundle, POLL_MS);
@@ -257,7 +278,9 @@ export function LiveView({ appName }: { appName: string }) {
     status?.distanceToArrivalKm && status.distanceToArrivalKm.value > 0
       ? `${formatNumber(status.distanceToArrivalKm.value, 'km', 0)} to go`
       : null,
-    status?.expectedArrivalPercent ? `${formatNumber(status.expectedArrivalPercent.value, '%', 0)} on arrival` : null,
+    status?.expectedArrivalPercent
+      ? t('car.onArrival', { soc: formatNumber(status.expectedArrivalPercent.value, '%', 0) })
+      : null,
     status?.trafficDelayMinutes && status.trafficDelayMinutes.value > 0
       ? `+${formatMinutes(status.trafficDelayMinutes.value)} traffic`
       : null,
@@ -303,7 +326,7 @@ export function LiveView({ appName }: { appName: string }) {
     } else {
       if (status.charging.chargerVoltageV) parts.push(formatNumber(status.charging.chargerVoltageV.value, 'V', 0));
       if (status.charging.chargeAmps) parts.push(formatNumber(status.charging.chargeAmps.value, 'A', 0));
-      if (status.charging.phases?.value) parts.push(`${status.charging.phases.value}-phase`);
+      if (status.charging.phases?.value) parts.push(t('car.nPhase', { count: status.charging.phases.value }));
     }
     return parts.length > 0 ? parts.join(' · ') : null;
   }, [status]);
@@ -319,11 +342,11 @@ export function LiveView({ appName }: { appName: string }) {
             </div>
             <div class="view-subtitle">
               {status?.lastUpdate ? (
-                <RelativeTime iso={status.lastUpdate} prefix="Updated" />
+                <RelativeTime iso={status.lastUpdate} prefix={t('car.updated')} />
               ) : (
-                <span>Waiting for telemetry</span>
+                <span>{t('car.waitingTelemetry')}</span>
               )}
-              {isStale && <Badge tone="warn">Stale</Badge>}
+              {isStale && <Badge tone="warn">{t('car.stale')}</Badge>}
             </div>
           </div>
           <div class="header-actions">
@@ -342,7 +365,7 @@ export function LiveView({ appName }: { appName: string }) {
           </div>
         )}
 
-        {error && !status && <ErrorState message="Could not load vehicle status." onRetry={refresh} />}
+        {error && !status && <ErrorState message={t('car.loadError')} onRetry={refresh} />}
 
         {status && (
           <div class="stack">
@@ -382,20 +405,24 @@ export function LiveView({ appName }: { appName: string }) {
                   <div
                     class="battery-bar__limit"
                     style={{ left: `${clampedLimit}%` }}
-                    title={`Charge limit: ${formatNumber(clampedLimit, '%', 0)}`}
+                    title={t('car.chargeLimit', { value: formatNumber(clampedLimit, '%', 0) })}
                   />
                 )}
               </div>
 
               <div class="battery-footer">
-                <span class="num">Limit {limit !== null ? formatNumber(limit, '%', 0) : MISSING}</span>
+                <span class="num">
+                  {t('car.limit', { value: limit !== null ? formatNumber(limit, '%', 0) : MISSING })}
+                </span>
                 {status.isCharging ? (
                   <span class="battery-charging-info num">
                     {status.chargeKind && (
                       <Badge tone={status.chargeKind === 'DC' ? 'suc' : 'info'}>{status.chargeKind}</Badge>
                     )}
                     <strong>{formatNumber(status.chargePowerKw?.value, 'kW', 1)}</strong>
-                    {status.minutesToFull && <span>· {formatMinutes(status.minutesToFull.value)} left</span>}
+                    {status.minutesToFull && (
+                      <span>· {t('car.timeLeft', { time: formatMinutes(status.minutesToFull.value) })}</span>
+                    )}
                   </span>
                 ) : (
                   <span class="num">{status.odometerKm ? formatNumber(status.odometerKm.value, 'km', 0) : ''}</span>
@@ -406,12 +433,12 @@ export function LiveView({ appName }: { appName: string }) {
 
             {/* Active Navigation (only while driving with a current, fresh route) */}
             {isActiveNavigation(status) && !isStale && (
-              <Card title="Navigation" right={<Badge tone="info">Active route</Badge>}>
+              <Card title={t('car.navigation')} right={<Badge tone="info">{t('car.activeRoute')}</Badge>}>
                 <div class="nav-dest">
                   <span class="nav-dest__name">{destinationLabel(status.destination)}</span>
                   {status.minutesToArrival && status.minutesToArrival.value > 0 && (
                     <span class="nav-dest__eta">
-                      ETA <strong class="num">{formatMinutes(status.minutesToArrival.value)}</strong>
+                      {t('car.eta')} <strong class="num">{formatMinutes(status.minutesToArrival.value)}</strong>
                     </span>
                   )}
                 </div>
@@ -423,11 +450,11 @@ export function LiveView({ appName }: { appName: string }) {
             {sec && (
               <HapticButton wrapClassName="card-tap-wrap" class="card card--tap" onClick={() => setSheet('security')}>
                 <div class="card__header">
-                  <span class="card__title">Security</span>
+                  <span class="card__title">{t('car.security')}</span>
                   <div class="card__right-inline">
                     {status.sentry && (
-                      <Badge tone={SENTRY_LABELS[status.sentry.value].tone}>
-                        {SENTRY_LABELS[status.sentry.value].label}
+                      <Badge tone={SENTRY_META[status.sentry.value].tone}>
+                        {t(SENTRY_META[status.sentry.value].key)}
                       </Badge>
                     )}
                     <ChevronRight />
@@ -446,11 +473,11 @@ export function LiveView({ appName }: { appName: string }) {
             {/* Climate Card */}
             <HapticButton wrapClassName="card-tap-wrap" class="card card--tap" onClick={() => setSheet('climate')}>
               <div class="card__header">
-                <span class="card__title">Climate</span>
+                <span class="card__title">{t('car.climate')}</span>
                 <div class="card__right-inline">
                   {status.climate.hvacPower && (
-                    <Badge tone={HVAC_LABELS[status.climate.hvacPower.value].tone}>
-                      {HVAC_LABELS[status.climate.hvacPower.value].label}
+                    <Badge tone={HVAC_META[status.climate.hvacPower.value].tone}>
+                      {t(HVAC_META[status.climate.hvacPower.value].key)}
                     </Badge>
                   )}
                   <ChevronRight />
@@ -460,48 +487,48 @@ export function LiveView({ appName }: { appName: string }) {
                 <>
                   <div class="climate-temps">
                     <div class="climate-temp">
-                      <span class="climate-temp__label">Cabin</span>
+                      <span class="climate-temp__label">{t('car.cabin')}</span>
                       <span class="climate-temp__val num">
                         {formatNumber(status.climate.insideTempC?.value, '°C', 1)}
                       </span>
                     </div>
                     <div class="climate-temp">
-                      <span class="climate-temp__label">Outside</span>
+                      <span class="climate-temp__label">{t('car.outside')}</span>
                       <span class="climate-temp__val num">
                         {formatNumber(status.climate.outsideTempC?.value, '°C', 1)}
                       </span>
                     </div>
                   </div>
                   <div class="pills-row">
-                    {status.climate.acEnabled?.value && <Badge tone="info">A/C on</Badge>}
+                    {status.climate.acEnabled?.value && <Badge tone="info">{t('car.acOn')}</Badge>}
                     {status.climate.keeper && status.climate.keeper.value !== 'Off' && (
-                      <Badge tone="info">{KEEPER_LABELS[status.climate.keeper.value]}</Badge>
+                      <Badge tone="info">{t(KEEPER_KEYS[status.climate.keeper.value])}</Badge>
                     )}
                     {status.climate.defrost && status.climate.defrost.value !== 'Off' && (
-                      <Badge tone="warn">{DEFROST_LABELS[status.climate.defrost.value]}</Badge>
+                      <Badge tone="warn">{t(DEFROST_KEYS[status.climate.defrost.value])}</Badge>
                     )}
                     {status.climate.cabinOverheatProtection &&
                       status.climate.cabinOverheatProtection.value !== 'Off' && (
                         <Badge tone="neutral">
-                          Overheat: {OVERHEAT_LABELS[status.climate.cabinOverheatProtection.value]}
+                          Overheat: {t(OVERHEAT_KEYS[status.climate.cabinOverheatProtection.value])}
                         </Badge>
                       )}
                   </div>
                 </>
               ) : (
-                <p class="card-empty">No climate data yet — readings appear once the car wakes.</p>
+                <p class="card-empty">{t('car.noClimateYet')}</p>
               )}
             </HapticButton>
 
             {/* Tires Card */}
             <HapticButton wrapClassName="card-tap-wrap" class="card card--tap" onClick={() => setSheet('tires')}>
               <div class="card__header">
-                <span class="card__title">Tires</span>
+                <span class="card__title">{t('car.tires')}</span>
                 <div class="card__right-inline">
                   {tireSummary?.badge && (
                     <Badge tone={tireSummary.badge.tone}>
                       {tireSummary.badge.kind === 'stale' && tireSummary.latestUpdatedAt ? (
-                        <RelativeTime iso={tireSummary.latestUpdatedAt} prefix="Last seen" />
+                        <RelativeTime iso={tireSummary.latestUpdatedAt} prefix={t('common.lastSeen')} />
                       ) : (
                         tireSummary.badge.label
                       )}
@@ -515,28 +542,28 @@ export function LiveView({ appName }: { appName: string }) {
                   <TireDiagram tires={status.tires} lowThresholdBar={settings.tireLowPressureBar} />
                   {tireSummary?.showLastSeen && tireSummary.badge?.kind !== 'stale' && tireSummary.latestUpdatedAt && (
                     <div class="tire-last-seen">
-                      <RelativeTime iso={tireSummary.latestUpdatedAt} prefix="Last seen" />
+                      <RelativeTime iso={tireSummary.latestUpdatedAt} prefix={t('common.lastSeen')} />
                     </div>
                   )}
                 </>
               ) : (
-                <p class="card-empty">{TIRES_EMPTY_COPY}</p>
+                <p class="card-empty">{tiresEmptyCopy()}</p>
               )}
             </HapticButton>
 
             {/* Battery & Health Card */}
             <HapticButton wrapClassName="card-tap-wrap" class="card card--tap" onClick={() => setSheet('battery')}>
               <div class="card__header">
-                <span class="card__title">Battery</span>
+                <span class="card__title">{t('car.battery')}</span>
                 <div class="card__right-inline">
-                  {status.battery.heaterOn?.value && <Badge tone="warn">Heater on</Badge>}
+                  {status.battery.heaterOn?.value && <Badge tone="warn">{t('car.heaterOn')}</Badge>}
                   <ChevronRight />
                 </div>
               </div>
               {hasBatteryDetails ? (
                 <div class="metric-strip">
                   <div class="metric-strip__item">
-                    <span class="metric-strip__label">Energy</span>
+                    <span class="metric-strip__label">{t('car.energy')}</span>
                     <span class="metric-strip__val num">
                       {status.battery.energyRemainingKwh
                         ? formatNumber(status.battery.energyRemainingKwh.value, 'kWh', 1)
@@ -549,35 +576,37 @@ export function LiveView({ appName }: { appName: string }) {
                     )}
                   </div>
                   <div class="metric-strip__item">
-                    <span class="metric-strip__label">Rated range</span>
+                    <span class="metric-strip__label">{t('car.ratedRange')}</span>
                     <span class="metric-strip__val num">
                       {status.battery.ratedRangeKm ? formatNumber(status.battery.ratedRangeKm.value, 'km', 0) : MISSING}
                     </span>
                     <span class="metric-strip__sub">
                       {batterySeries.rangeAt100.length >= 2
                         ? `~${formatNumber(batterySeries.rangeAt100.at(-1)?.value, 'km', 0)} at 100%`
-                        : 'Health trend'}
+                        : t('car.healthTrend')}
                     </span>
                   </div>
                   <div class="metric-strip__item">
-                    <span class="metric-strip__label">Pack temp</span>
+                    <span class="metric-strip__label">{t('car.packTemp')}</span>
                     <span class="metric-strip__val num">
                       {status.battery.moduleTempMinC && status.battery.moduleTempMaxC
                         ? `${formatNumber(status.battery.moduleTempMinC.value, undefined, 0)}–${formatNumber(status.battery.moduleTempMaxC.value, '°C', 0)}`
                         : MISSING}
                     </span>
-                    <span class="metric-strip__sub">{status.battery.heaterOn?.value ? 'Heating' : 'Normal'}</span>
+                    <span class="metric-strip__sub">
+                      {status.battery.heaterOn?.value ? t('car.heaterOn') : t('car.idle')}
+                    </span>
                   </div>
                 </div>
               ) : (
-                <p class="card-empty">No battery telemetry yet — waiting for the next vehicle report.</p>
+                <p class="card-empty">{t('car.noBatteryYet')}</p>
               )}
             </HapticButton>
 
             {/* Software & Alerts Card */}
             <HapticButton wrapClassName="card-tap-wrap" class="card card--tap" onClick={() => setSheet('software')}>
               <div class="card__header">
-                <span class="card__title">Software &amp; Alerts</span>
+                <span class="card__title">{t('car.softwareAlerts')}</span>
                 <div class="card__right-inline">
                   {activeAlerts.length > 0 && (
                     <Badge tone="warn">
@@ -590,12 +619,12 @@ export function LiveView({ appName }: { appName: string }) {
               </div>
               <div class="kv-list">
                 <div class="kv-row">
-                  <span class="kv-row__k">Firmware</span>
+                  <span class="kv-row__k">{t('car.firmware')}</span>
                   <span class="kv-row__v kv-row__v--mono">{status.firmware?.value ?? MISSING}</span>
                 </div>
                 {sw?.detail && (
                   <div class="kv-row">
-                    <span class="kv-row__k">Update</span>
+                    <span class="kv-row__k">{t('car.update')}</span>
                     <span class="kv-row__v">{sw.detail}</span>
                   </div>
                 )}
@@ -620,7 +649,7 @@ export function LiveView({ appName }: { appName: string }) {
         {/* Security Detail Sheet */}
         <Sheet
           open={sheet === 'security' && Boolean(status)}
-          title="Security"
+          title={t('car.security')}
           subtitle={sec?.title}
           onClose={closeSheet}
         >
@@ -628,7 +657,7 @@ export function LiveView({ appName }: { appName: string }) {
             <div class="stack">
               <div class="inset-group">
                 <div class="kv-row">
-                  <span class="kv-row__k">Doors lock</span>
+                  <span class="kv-row__k">{t('car.doorsLock')}</span>
                   <Badge
                     tone={
                       status.security.locked?.value === true
@@ -638,68 +667,70 @@ export function LiveView({ appName }: { appName: string }) {
                           : 'neutral'
                     }
                   >
-                    {status.security.locked === null ? MISSING : status.security.locked.value ? 'Locked' : 'Unlocked'}
+                    {status.security.locked === null
+                      ? MISSING
+                      : status.security.locked.value
+                        ? t('car.locked')
+                        : t('car.unlocked')}
                   </Badge>
                 </div>
                 <div class="kv-row">
-                  <span class="kv-row__k">Sentry Mode</span>
+                  <span class="kv-row__k">{t('car.sentryMode')}</span>
                   {status.security.sentry ? (
-                    <Badge tone={SENTRY_LABELS[status.security.sentry.value].tone}>
-                      {status.security.sentry.value}
-                    </Badge>
+                    <Badge tone={SENTRY_META[status.security.sentry.value].tone}>{status.security.sentry.value}</Badge>
                   ) : (
                     <span class="kv-row__v">{MISSING}</span>
                   )}
                 </div>
                 <div class="kv-row">
-                  <span class="kv-row__k">Charge port door</span>
+                  <span class="kv-row__k">{t('car.chargePortDoor')}</span>
                   <span class="kv-row__v">
                     {status.security.chargePortOpen === null
                       ? MISSING
                       : status.security.chargePortOpen.value
-                        ? 'Open'
-                        : 'Closed'}
+                        ? t('common.open')
+                        : t('common.closed')}
                   </span>
                 </div>
               </div>
 
-              <div class="sheet-section-label">Doors &amp; Trunks</div>
+              <div class="sheet-section-label">{t('car.doorsTrunks')}</div>
               {status.security.doors ? (
                 <div class="inset-group">
                   {(
                     [
-                      ['Driver front', status.security.doors.value.driverFront],
-                      ['Passenger front', status.security.doors.value.passengerFront],
-                      ['Rear left', status.security.doors.value.driverRear],
-                      ['Rear right', status.security.doors.value.passengerRear],
-                      ['Frunk', status.security.doors.value.frunk],
-                      ['Trunk', status.security.doors.value.trunk],
+                      [t('car.driverFront'), status.security.doors.value.driverFront],
+                      [t('car.passengerFront'), status.security.doors.value.passengerFront],
+                      [t('car.driverRear'), status.security.doors.value.driverRear],
+                      [t('car.passengerRear'), status.security.doors.value.passengerRear],
+                      [t('car.frunk'), status.security.doors.value.frunk],
+                      [t('car.trunk'), status.security.doors.value.trunk],
                     ] as const
                   ).map(([label, isOpen]) => (
                     <div key={label} class="kv-row">
                       <span class="kv-row__k">{label}</span>
-                      <Badge tone={isOpen ? 'danger' : 'ok'}>{isOpen ? 'Open' : 'Closed'}</Badge>
+                      <Badge tone={isOpen ? 'danger' : 'ok'}>{isOpen ? t('common.open') : t('common.closed')}</Badge>
                     </div>
                   ))}
                 </div>
               ) : (
-                <p class="card-empty">No door status received yet.</p>
+                <p class="card-empty">{t('car.noDoorStatus')}</p>
               )}
 
-              <div class="sheet-section-label">Windows</div>
+              <div class="sheet-section-label">{t('car.windows')}</div>
               <div class="inset-group">
                 {(
                   [
-                    ['Front left', status.security.windows.fd?.value ?? null],
-                    ['Front right', status.security.windows.fp?.value ?? null],
-                    ['Rear left', status.security.windows.rd?.value ?? null],
-                    ['Rear right', status.security.windows.rp?.value ?? null],
+                    [t('car.frontLeft'), status.security.windows.fd?.value ?? null],
+                    [t('car.frontRight'), status.security.windows.fp?.value ?? null],
+                    [t('car.rearLeft'), status.security.windows.rd?.value ?? null],
+                    [t('car.rearRight'), status.security.windows.rp?.value ?? null],
                   ] as const
                 ).map(([label, state]) => (
                   <div key={label} class="kv-row">
                     <span class="kv-row__k">{label}</span>
                     {state ? (
-                      <Badge tone={WINDOW_LABELS[state].tone}>{WINDOW_LABELS[state].label}</Badge>
+                      <Badge tone={WINDOW_META[state].tone}>{t(WINDOW_META[state].key)}</Badge>
                     ) : (
                       <span class="kv-row__v">{MISSING}</span>
                     )}
@@ -714,53 +745,57 @@ export function LiveView({ appName }: { appName: string }) {
                   navigate(ROUTES.sentry);
                 }}
               >
-                Open Sentry event log
+                {t('car.viewSentryLog')}
               </HapticButton>
             </div>
           )}
         </Sheet>
 
         {/* Climate Detail Sheet */}
-        <Sheet open={sheet === 'climate' && Boolean(status)} title="Climate" onClose={closeSheet}>
+        <Sheet open={sheet === 'climate' && Boolean(status)} title={t('car.climate')} onClose={closeSheet}>
           {status && (
             <div class="inset-group">
               <div class="kv-row">
-                <span class="kv-row__k">Cabin temperature</span>
+                <span class="kv-row__k">{t('car.cabinTemp')}</span>
                 <span class="kv-row__v num">{formatNumber(status.climate.insideTempC?.value, '°C', 1)}</span>
               </div>
               <div class="kv-row">
-                <span class="kv-row__k">Outside temperature</span>
+                <span class="kv-row__k">{t('car.outsideTemp')}</span>
                 <span class="kv-row__v num">{formatNumber(status.climate.outsideTempC?.value, '°C', 1)}</span>
               </div>
               <div class="kv-row">
-                <span class="kv-row__k">HVAC power</span>
+                <span class="kv-row__k">{t('car.hvacPower')}</span>
                 <span class="kv-row__v">
-                  {status.climate.hvacPower ? HVAC_LABELS[status.climate.hvacPower.value].label : MISSING}
+                  {status.climate.hvacPower ? t(HVAC_META[status.climate.hvacPower.value].key) : MISSING}
                 </span>
               </div>
               <div class="kv-row">
-                <span class="kv-row__k">A/C</span>
+                <span class="kv-row__k">{t('car.ac')}</span>
                 <span class="kv-row__v">
-                  {status.climate.acEnabled === null ? MISSING : status.climate.acEnabled.value ? 'On' : 'Off'}
+                  {status.climate.acEnabled === null
+                    ? MISSING
+                    : status.climate.acEnabled.value
+                      ? t('common.on')
+                      : t('common.off')}
                 </span>
               </div>
               <div class="kv-row">
-                <span class="kv-row__k">Climate Keeper</span>
+                <span class="kv-row__k">{t('car.climateKeeper')}</span>
                 <span class="kv-row__v">
-                  {status.climate.keeper ? KEEPER_LABELS[status.climate.keeper.value] : MISSING}
+                  {status.climate.keeper ? t(KEEPER_KEYS[status.climate.keeper.value]) : MISSING}
                 </span>
               </div>
               <div class="kv-row">
-                <span class="kv-row__k">Defrost</span>
+                <span class="kv-row__k">{t('car.defrost')}</span>
                 <span class="kv-row__v">
-                  {status.climate.defrost ? DEFROST_LABELS[status.climate.defrost.value] : MISSING}
+                  {status.climate.defrost ? t(DEFROST_KEYS[status.climate.defrost.value]) : MISSING}
                 </span>
               </div>
               <div class="kv-row">
-                <span class="kv-row__k">Cabin Overheat Protection</span>
+                <span class="kv-row__k">{t('car.cabinOverheat')}</span>
                 <span class="kv-row__v">
                   {status.climate.cabinOverheatProtection
-                    ? OVERHEAT_LABELS[status.climate.cabinOverheatProtection.value]
+                    ? t(OVERHEAT_KEYS[status.climate.cabinOverheatProtection.value])
                     : MISSING}
                 </span>
               </div>
@@ -771,7 +806,7 @@ export function LiveView({ appName }: { appName: string }) {
         {/* Tires Detail Sheet */}
         <Sheet
           open={sheet === 'tires' && Boolean(status)}
-          title="Tire Pressures"
+          title={t('car.tires')}
           subtitle={`Low-pressure warning below ${formatNumber(settings.tireLowPressureBar, 'bar', 2)}`}
           onClose={closeSheet}
         >
@@ -782,7 +817,7 @@ export function LiveView({ appName }: { appName: string }) {
                   <TireDiagram tires={status.tires} lowThresholdBar={settings.tireLowPressureBar} />
                   {tireSummary?.showLastSeen && tireSummary.latestUpdatedAt && (
                     <div class="tire-last-seen">
-                      <RelativeTime iso={tireSummary.latestUpdatedAt} prefix="Last seen" /> ·{' '}
+                      <RelativeTime iso={tireSummary.latestUpdatedAt} prefix={t('common.lastSeen')} /> ·{' '}
                       {formatDateTime(tireSummary.latestUpdatedAt)}
                     </div>
                   )}
@@ -794,16 +829,16 @@ export function LiveView({ appName }: { appName: string }) {
                           <span class="kv-row__v num">
                             {item.pressureBar !== null ? formatNumber(item.pressureBar, 'bar', 2) : MISSING}
                           </span>
-                          {item.hard && <Badge tone="danger">Hard warning</Badge>}
-                          {!item.hard && item.soft && <Badge tone="warn">Soft warning</Badge>}
-                          {!item.hard && !item.soft && item.low && <Badge tone="warn">Low</Badge>}
+                          {item.hard && <Badge tone="danger">{t('car.hardWarning')}</Badge>}
+                          {!item.hard && item.soft && <Badge tone="warn">{t('car.softWarning')}</Badge>}
+                          {!item.hard && !item.soft && item.low && <Badge tone="warn">{t('car.low')}</Badge>}
                         </div>
                       </div>
                     ))}
                   </div>
                 </>
               ) : (
-                <p class="card-empty">{TIRES_EMPTY_COPY}</p>
+                <p class="card-empty">{tiresEmptyCopy()}</p>
               )}
               <HapticButton
                 class="btn btn--full"
@@ -819,32 +854,32 @@ export function LiveView({ appName }: { appName: string }) {
         </Sheet>
 
         {/* Battery & Health Detail Sheet */}
-        <Sheet open={sheet === 'battery' && Boolean(status)} title="Battery & Health" onClose={closeSheet}>
+        <Sheet open={sheet === 'battery' && Boolean(status)} title={t('car.batteryHealth')} onClose={closeSheet}>
           {status && (
             <div class="stack">
               <div class="inset-group">
                 <div class="kv-row">
-                  <span class="kv-row__k">State of charge</span>
+                  <span class="kv-row__k">{t('car.stateOfCharge')}</span>
                   <span class="kv-row__v num">{formatNumber(status.battery.percent?.value, '%', 1)}</span>
                 </div>
                 <div class="kv-row">
-                  <span class="kv-row__k">Estimated range</span>
+                  <span class="kv-row__k">{t('car.estimatedRange')}</span>
                   <span class="kv-row__v num">{formatNumber(status.battery.rangeKm?.value, 'km', 0)}</span>
                 </div>
                 <div class="kv-row">
-                  <span class="kv-row__k">Rated range</span>
+                  <span class="kv-row__k">{t('car.ratedRange')}</span>
                   <span class="kv-row__v num">{formatNumber(status.battery.ratedRangeKm?.value, 'km', 0)}</span>
                 </div>
                 <div class="kv-row">
-                  <span class="kv-row__k">Energy remaining</span>
+                  <span class="kv-row__k">{t('car.energyRemaining')}</span>
                   <span class="kv-row__v num">{formatNumber(status.battery.energyRemainingKwh?.value, 'kWh', 1)}</span>
                 </div>
                 <div class="kv-row">
-                  <span class="kv-row__k">Nominal full pack</span>
+                  <span class="kv-row__k">{t('car.nominalFullPack')}</span>
                   <span class="kv-row__v num">{formatNumber(status.battery.nominalFullPackKwh?.value, 'kWh', 2)}</span>
                 </div>
                 <div class="kv-row">
-                  <span class="kv-row__k">Module temp (min / max)</span>
+                  <span class="kv-row__k">{t('car.moduleTemp')}</span>
                   <span class="kv-row__v num">
                     {status.battery.moduleTempMinC && status.battery.moduleTempMaxC
                       ? `${formatNumber(status.battery.moduleTempMinC.value, '°C', 1)} / ${formatNumber(status.battery.moduleTempMaxC.value, '°C', 1)}`
@@ -852,26 +887,30 @@ export function LiveView({ appName }: { appName: string }) {
                   </span>
                 </div>
                 <div class="kv-row">
-                  <span class="kv-row__k">Battery heater</span>
+                  <span class="kv-row__k">{t('car.batteryHeater')}</span>
                   <span class="kv-row__v">
-                    {status.battery.heaterOn === null ? MISSING : status.battery.heaterOn.value ? 'On' : 'Off'}
+                    {status.battery.heaterOn === null
+                      ? MISSING
+                      : status.battery.heaterOn.value
+                        ? t('common.on')
+                        : t('common.off')}
                   </span>
                 </div>
               </div>
 
-              <div class="sheet-section-label">Estimated range at 100% (daily ≥ 50% SoC)</div>
+              <div class="sheet-section-label">{t('car.rangeAtFull')}</div>
               <div class="inset-group">
                 <LineChart
                   points={batterySeries.rangeAt100}
                   unit="km"
                   color="var(--accent)"
-                  emptyLabel="Not enough history yet — daily snapshots appear after a few days above 50% SoC."
+                  emptyLabel={t('car.rangeAtFullEmpty')}
                 />
               </div>
 
               {batterySeries.nominalPack.length >= 2 && (
                 <>
-                  <div class="sheet-section-label">Nominal full pack (kWh)</div>
+                  <div class="sheet-section-label">{t('car.nominalFullPackKwh')}</div>
                   <div class="inset-group">
                     <LineChart points={batterySeries.nominalPack} unit="kWh" color="var(--ok)" />
                   </div>
@@ -882,54 +921,54 @@ export function LiveView({ appName }: { appName: string }) {
         </Sheet>
 
         {/* Software & Alerts Detail Sheet */}
-        <Sheet open={sheet === 'software' && Boolean(status)} title="Software & Alerts" onClose={closeSheet}>
+        <Sheet open={sheet === 'software' && Boolean(status)} title={t('car.softwareAlerts')} onClose={closeSheet}>
           {status && (
             <div class="stack">
-              <div class="sheet-section-label">Software</div>
+              <div class="sheet-section-label">{t('car.software')}</div>
               <div class="inset-group">
                 <div class="kv-row">
-                  <span class="kv-row__k">Installed version</span>
+                  <span class="kv-row__k">{t('car.installedVersion')}</span>
                   <span class="kv-row__v kv-row__v--mono">{status.software.version?.value ?? MISSING}</span>
                 </div>
                 {status.software.updateVersion?.value && (
                   <div class="kv-row">
-                    <span class="kv-row__k">Available version</span>
+                    <span class="kv-row__k">{t('car.availableVersion')}</span>
                     <span class="kv-row__v kv-row__v--mono">{status.software.updateVersion.value}</span>
                   </div>
                 )}
                 {status.software.downloadPercent !== null && (
                   <div class="kv-row">
-                    <span class="kv-row__k">Download progress</span>
+                    <span class="kv-row__k">{t('car.downloadProgress')}</span>
                     <span class="kv-row__v num">{formatNumber(status.software.downloadPercent.value, '%', 0)}</span>
                   </div>
                 )}
                 {status.software.updateInProgress?.value && status.software.installPercent !== null && (
                   <div class="kv-row">
-                    <span class="kv-row__k">Install progress</span>
+                    <span class="kv-row__k">{t('car.installProgress')}</span>
                     <span class="kv-row__v num">{formatNumber(status.software.installPercent.value, '%', 0)}</span>
                   </div>
                 )}
                 {status.software.scheduledStart?.value && (
                   <div class="kv-row">
-                    <span class="kv-row__k">Scheduled start</span>
+                    <span class="kv-row__k">{t('car.scheduledStart')}</span>
                     <span class="kv-row__v">{formatTeslaTimestamp(status.software.scheduledStart.value)}</span>
                   </div>
                 )}
                 {status.software.expectedDurationMinutes !== null && (
                   <div class="kv-row">
-                    <span class="kv-row__k">Expected duration</span>
+                    <span class="kv-row__k">{t('car.expectedDuration')}</span>
                     <span class="kv-row__v num">{formatMinutes(status.software.expectedDurationMinutes.value)}</span>
                   </div>
                 )}
                 {status.gear && (
                   <div class="kv-row">
-                    <span class="kv-row__k">Gear</span>
-                    <span class="kv-row__v">{GEAR_LABELS[status.gear.value]}</span>
+                    <span class="kv-row__k">{t('car.gear')}</span>
+                    <span class="kv-row__v">{t(GEAR_KEYS[status.gear.value])}</span>
                   </div>
                 )}
               </div>
 
-              <div class="sheet-section-label">Active Alerts ({activeAlerts.length})</div>
+              <div class="sheet-section-label">{t('car.activeAlerts', { count: activeAlerts.length })}</div>
               {activeAlerts.length > 0 ? (
                 <div class="inset-group">
                   {activeAlerts.map((a) => {
@@ -942,17 +981,17 @@ export function LiveView({ appName }: { appName: string }) {
                         </div>
                         <div class="alert-row__meta">
                           <span class="kv-row__v--mono">{a.name}</span>
-                          <span>· Started {formatDateTime(a.started_at)}</span>
+                          <span>· {t('car.started', { when: formatDateTime(a.started_at) })}</span>
                         </div>
                       </div>
                     );
                   })}
                 </div>
               ) : (
-                <p class="card-empty">No active vehicle alerts.</p>
+                <p class="card-empty">{t('car.noActiveAlerts')}</p>
               )}
 
-              <div class="sheet-section-label">Recent History</div>
+              <div class="sheet-section-label">{t('car.recentHistory')}</div>
               {endedAlerts.length > 0 ? (
                 <div class="inset-group">
                   {endedAlerts.map((a) => {
@@ -972,7 +1011,7 @@ export function LiveView({ appName }: { appName: string }) {
                   })}
                 </div>
               ) : (
-                <p class="card-empty">No vehicle alerts recorded.</p>
+                <p class="card-empty">{t('car.noAlerts')}</p>
               )}
             </div>
           )}

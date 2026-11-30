@@ -88,6 +88,8 @@ export interface PushSubscribeRequest {
     p256dh: string;
     auth: string;
   };
+  /** BCP 47 primary subtag (en, fr, …) used when settings.language is auto. */
+  locale?: string;
 }
 
 export interface PushDeleteRequest {

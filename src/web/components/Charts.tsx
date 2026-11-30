@@ -1,12 +1,13 @@
 import { useId } from 'preact/hooks';
-import { CHARGER_CLASS_LABEL, CHARGER_CLASSES, type ChargerClass } from '../../shared/charging.ts';
+import { CHARGER_CLASSES, type ChargerClass, chargerClassLabel } from '../../shared/charging.ts';
+import { t } from '../../shared/i18n/runtime.ts';
 import type { ParkingCause } from '../../shared/upstream-types.ts';
 import {
   type BucketPoint,
   type MonthlySourceShare,
-  PARKING_CAUSE_LABEL,
   PARKING_CAUSES,
   type ParkingCauseShare,
+  parkingCauseLabel,
   type TimeSeriesPoint,
 } from '../lib/aggregate.ts';
 import { formatDate, formatNumber } from '../lib/format.ts';
@@ -188,19 +189,19 @@ const SHARE_COLORS: Record<ChargerClass, string> = {
 export function ChargingShareBar({ shares }: { shares: Record<ChargerClass, MonthlySourceShare> }) {
   const active = CHARGER_CLASSES.map((cls) => shares[cls]).filter((s) => s.kwh > 0);
   if (active.length === 0) {
-    return <p class="chart-empty">No charging sessions this month</p>;
+    return <p class="chart-empty">{t('stats.noChargingMonth')}</p>;
   }
   const totalKwh = active.reduce((sum, s) => sum + s.kwh, 0);
 
   return (
     <div class="share">
-      <div class="share__bar" role="img" aria-label="Charging energy share by source">
+      <div class="share__bar" role="img" aria-label={t('stats.chargingShareTitle')}>
         {active.map((s) => (
           <div
             key={s.cls}
             class="share__seg"
             style={{ width: `${(s.kwh / totalKwh) * 100}%`, backgroundColor: SHARE_COLORS[s.cls] }}
-            title={`${CHARGER_CLASS_LABEL[s.cls]}: ${formatNumber(s.kwh, 'kWh', 1)} (${s.pct}%)`}
+            title={`${chargerClassLabel(s.cls)}: ${formatNumber(s.kwh, 'kWh', 1)} (${s.pct}%)`}
           />
         ))}
       </div>
@@ -208,7 +209,7 @@ export function ChargingShareBar({ shares }: { shares: Record<ChargerClass, Mont
         {active.map((s) => (
           <div key={s.cls} class="share__item">
             <span class="share__dot" style={{ backgroundColor: SHARE_COLORS[s.cls] }} aria-hidden="true" />
-            <span class="share__name">{CHARGER_CLASS_LABEL[s.cls]}</span>
+            <span class="share__name">{chargerClassLabel(s.cls)}</span>
             <span class="share__val num">
               {formatNumber(s.kwh, 'kWh', 1)} · {s.pct}%
             </span>
@@ -230,12 +231,12 @@ export function ParkingDrainCauseBar({ byCause }: { byCause: Record<ParkingCause
   const active = PARKING_CAUSES.map((c) => byCause[c]).filter((s) => s.kwh > 0 || s.sessions > 0);
   const totalKwh = active.reduce((sum, s) => sum + s.kwh, 0);
   if (active.length === 0 || totalKwh <= 0) {
-    return <p class="chart-empty">No measured parking drain this month</p>;
+    return <p class="chart-empty">{t('stats.noParkingMonth')}</p>;
   }
 
   return (
     <div class="share">
-      <div class="share__bar" role="img" aria-label="Parking drain share by cause">
+      <div class="share__bar" role="img" aria-label={t('stats.parkingShareTitle')}>
         {active
           .filter((s) => s.kwh > 0)
           .map((s) => (
@@ -243,7 +244,7 @@ export function ParkingDrainCauseBar({ byCause }: { byCause: Record<ParkingCause
               key={s.cause}
               class="share__seg"
               style={{ width: `${(s.kwh / totalKwh) * 100}%`, backgroundColor: PARKING_CAUSE_COLORS[s.cause] }}
-              title={`${PARKING_CAUSE_LABEL[s.cause]}: ${formatNumber(s.kwh, 'kWh', 1)} (${s.pct}%)`}
+              title={`${parkingCauseLabel(s.cause)}: ${formatNumber(s.kwh, 'kWh', 1)} (${s.pct}%)`}
             />
           ))}
       </div>
@@ -253,7 +254,7 @@ export function ParkingDrainCauseBar({ byCause }: { byCause: Record<ParkingCause
           .map((s) => (
             <div key={s.cause} class="share__item">
               <span class="share__dot" style={{ backgroundColor: PARKING_CAUSE_COLORS[s.cause] }} aria-hidden="true" />
-              <span class="share__name">{PARKING_CAUSE_LABEL[s.cause]}</span>
+              <span class="share__name">{parkingCauseLabel(s.cause)}</span>
               <span class="share__val num">
                 {formatNumber(s.kwh, 'kWh', 1)} · {s.pct}%
               </span>

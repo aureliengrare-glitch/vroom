@@ -246,11 +246,11 @@ describe('parseLatest', () => {
     ]);
     expect(oneWindow.security.secure).toBe(false);
     expect(oneWindow.security.issues).toEqual([
-      'Unlocked',
-      'Rear left door open',
-      'Frunk open',
-      'Front passenger window partly open',
-      'Rear left window open',
+      'car.issue.unlocked',
+      'car.issue.driverRearOpen',
+      'car.issue.frunkOpen',
+      'car.issue.windowFpPartly',
+      'car.issue.windowRdOpen',
     ]);
     expect(oneWindow.security.doors?.value.trunk).toBe(false);
   });
@@ -259,12 +259,12 @@ describe('parseLatest', () => {
     const none = parseLatest(VIN, []);
     expect(none.security.secure).toBeNull();
     expect(none.security.missing).toEqual([
-      'lock state',
-      'doors',
-      'front left window',
-      'front passenger window',
-      'rear left window',
-      'rear right window',
+      'car.missing.lockState',
+      'car.missing.doors',
+      'car.missing.windowFd',
+      'car.missing.windowFp',
+      'car.missing.windowRd',
+      'car.missing.windowRp',
     ]);
     expect(none.tires.pressures.fl).toBeNull();
     expect(none.tires.softWarnings).toBeNull();
@@ -275,7 +275,7 @@ describe('parseLatest', () => {
     ]);
     expect(noWindows.security.secure).toBeNull();
     expect(noWindows.security.doors).toBeNull();
-    expect(noWindows.security.missing).toContain('doors');
+    expect(noWindows.security.missing).toContain('car.missing.doors');
   });
 
   it('swaps passenger-front and driver-rear doors on firmware older than 2024.44.32', () => {
@@ -288,10 +288,10 @@ describe('parseLatest', () => {
     const old = parseLatest(VIN, rows('2024.8.0'));
     expect(old.security.doors?.value.driverRear).toBe(false);
     expect(old.security.doors?.value.passengerFront).toBe(true);
-    expect(old.security.issues).toEqual(['Passenger door open']);
+    expect(old.security.issues).toEqual(['car.issue.passengerDoorOpen']);
     const fixed = parseLatest(VIN, rows('2024.45.25.3'));
     expect(fixed.security.doors?.value.driverRear).toBe(true);
-    expect(fixed.security.issues).toEqual(['Rear left door open']);
+    expect(fixed.security.issues).toEqual(['car.issue.driverRearOpen']);
     // Unknown firmware: trust the current layout.
     expect(parseLatest(VIN, rows('')).security.doors?.value.driverRear).toBe(true);
   });
