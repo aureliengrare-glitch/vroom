@@ -28,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Trips subtitle & empty state** — shows `X of Y trips` while filters are active, with a dedicated **No matching trips** empty state and one-tap reset distinct from **No trips yet**.
 - **Service worker** — precache namespace bumped to `shell-v5-*` so installed PWAs pick up the new app shell cleanly.
 
+### Fixed
+
+- **Last-known tire pressures (TPMS)** — the telemetry ingestor (`telemetry/ingestor/ingestor.py`) now keeps the last valid numeric reading and `updated_at` in `vehicle_latest` for `TpmsPressureFl`, `TpmsPressureFr`, `TpmsPressureRl`, and `TpmsPressureRr` when Tesla sends a brief empty/invalid TPMS sample at drive start or park (every raw sample is still logged in `telemetry_events`, and navigation/other signal clearing from v0.4.2 is unchanged). On the Car screen, the **Tires** card and detail sheet keep showing the last known pressure per corner, display a relative **Last seen … ago** timestamp whenever readings are stale (> 15 min) or incomplete, and never badge **All OK** when any corner is missing or stale (showing **Partial X/4** or **Last seen … ago** instead, while low-pressure and TPMS warnings continue to take priority).
+
 ## [0.4.2] - 2026-11-30
 
 ### Fixed

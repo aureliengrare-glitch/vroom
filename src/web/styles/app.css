@@ -677,6 +677,13 @@ body {
   color: var(--muted);
 }
 
+.tire-last-seen {
+  margin-top: 8px;
+  font-size: 0.78rem;
+  color: var(--muted);
+  text-align: center;
+}
+
 /* Battery metric strip */
 .metric-strip {
   display: grid;
