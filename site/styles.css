@@ -13,8 +13,6 @@
   --muted: #a1a1aa;
   --line: rgba(228, 228, 231, 0.12);
   --accent: #8a9e99;
-  --surface: #27272a;
-  --border-strong: rgba(228, 228, 231, 0.16);
 }
 
 * {
@@ -73,28 +71,11 @@ h1 {
   background: #111113;
 }
 
-.btn {
+.github-button {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 8px;
   min-height: 44px;
-  padding: 0 16px;
   margin-top: 0.25rem;
-  border-radius: 999px;
-  font: inherit;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  color: var(--text);
-  background: transparent;
-  border: 1px solid var(--border-strong);
-  text-decoration: none;
-}
-
-.btn svg {
-  width: 16px;
-  height: 16px;
-  flex: none;
 }
 
 .license {
@@ -110,11 +91,6 @@ h1 {
 a:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
-}
-
-.btn:hover {
-  background: var(--surface);
-  text-decoration: none;
 }
 
 .license:hover {
