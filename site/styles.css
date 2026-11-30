@@ -13,6 +13,8 @@
   --muted: #a1a1aa;
   --line: rgba(228, 228, 231, 0.12);
   --accent: #8a9e99;
+  --surface: #27272a;
+  --border-strong: rgba(228, 228, 231, 0.16);
 }
 
 * {
@@ -71,25 +73,38 @@ h1 {
   background: #111113;
 }
 
-.links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 20px;
-}
-
-.links a,
-.license {
-  color: var(--accent);
-  min-height: 44px;
+.btn {
   display: inline-flex;
   align-items: center;
-  text-decoration-thickness: 1px;
-  text-underline-offset: 3px;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 16px;
+  margin-top: 0.25rem;
+  border-radius: 999px;
+  font: inherit;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--border-strong);
+  text-decoration: none;
+}
+
+.btn svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
 }
 
 .license {
   color: var(--muted);
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
   font-size: 0.85rem;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
 }
 
 a:focus-visible {
@@ -97,7 +112,11 @@ a:focus-visible {
   outline-offset: 3px;
 }
 
-.links a:hover,
+.btn:hover {
+  background: var(--surface);
+  text-decoration: none;
+}
+
 .license:hover {
   color: var(--text);
 }
