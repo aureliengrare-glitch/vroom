@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { isAtHome } from '../../shared/charging.ts';
+import { hasHome, isAtHome } from '../../shared/charging.ts';
 import type { ParkingCause, ParkingSession, SentryEvent, SentryEventKind, Trip } from '../../shared/upstream-types.ts';
 import { apiGet } from '../api.ts';
 import { HapticButton } from '../components/Haptic.tsx';
 import { PullToRefresh } from '../components/PullToRefresh.tsx';
+import { TripFiltersSheet } from '../components/TripFiltersSheet.tsx';
 import {
   Badge,
   type BadgeTone,
@@ -15,6 +16,7 @@ import {
   Skeleton,
 } from '../components/Ui.tsx';
 import { hasAnyAssistedDriving, PARKING_CAUSE_LABEL } from '../lib/aggregate.ts';
+import { formatCrossBorderLabel, indexTripCountries } from '../lib/country.ts';
 import {
   durationMs,
   formatDate,
@@ -28,6 +30,16 @@ import {
 import { DARK_STYLE_URL } from '../lib/map.ts';
 import maplibregl, { markerElement } from '../lib/maplibre.ts';
 import { useSettings } from '../lib/settings-context.tsx';
+import {
+  activeFilterCount,
+  buildActiveFilterChips,
+  DEFAULT_TRIP_FILTERS,
+  filterAndSortTrips,
+  hasActiveFilters,
+  parseTripFilters,
+  serializeTripFilters,
+  type TripFilters,
+} from '../lib/trip-filters.ts';
 import { usePolling } from '../lib/use-polling.ts';
 import { navigate, ROUTES, type RoutePath, useLocationSearch } from '../router.ts';
 
@@ -191,7 +203,7 @@ interface ActivityBundle {
 
 async function fetchActivityBundle(signal: AbortSignal): Promise<ActivityBundle> {
   const [tripsRes, parkingRes, sentryRes] = await Promise.all([
-    apiGet('trips', { limit: 200 }, signal),
+    apiGet('trips', { limit: 1000 }, signal),
     apiGet('parking', { limit: 200 }, signal).catch(() => ({ vin: '', sessions: [] })),
     apiGet('sentry', { limit: 200 }, signal).catch(() => ({ vin: '', events: [] })),
   ]);
@@ -200,6 +212,26 @@ async function fetchActivityBundle(signal: AbortSignal): Promise<ActivityBundle>
     parking: parkingRes.sessions,
     sentry: sentryRes.events,
   };
+}
+
+function FilterIcon() {
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="2.1"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <line x1="4" y1="6" x2="20" y2="6" />
+      <line x1="7" y1="12" x2="17" y2="12" />
+      <line x1="10" y1="18" x2="14" y2="18" />
+    </svg>
+  );
 }
 
 export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
@@ -224,6 +256,7 @@ export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
   const [expandedTripId, setExpandedTripId] = useState<number | null | undefined>(undefined);
   const [expandedSentryId, setExpandedSentryId] = useState<number | null>(null);
   const [sentryFilter, setSentryFilter] = useState<SentryFilter>('all');
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   useEffect(() => {
     if (highlightedEventId !== null) {
@@ -236,6 +269,25 @@ export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
   const parking = data?.parking ?? [];
   const sentryEvents = data?.sentry ?? [];
   const showAssisted = useMemo(() => hasAnyAssistedDriving(trips), [trips]);
+  const homeConfigured = hasHome(settings);
+
+  const filters = useMemo(
+    () => (segment === 'drives' ? parseTripFilters(search) : DEFAULT_TRIP_FILTERS),
+    [segment, search],
+  );
+  const countryIndex = useMemo(() => indexTripCountries(trips), [trips]);
+  const visibleTrips = useMemo(
+    () => (segment === 'drives' ? filterAndSortTrips(trips, filters, { settings, countryIndex }) : trips),
+    [segment, trips, filters, settings, countryIndex],
+  );
+  const filterCount = useMemo(() => activeFilterCount(filters), [filters]);
+  const activeChips = useMemo(() => buildActiveFilterChips(filters), [filters]);
+  const filtersActive = hasActiveFilters(filters);
+
+  const updateFilters = (next: TripFilters) => {
+    const qs = serializeTripFilters(next, segment === 'drives' ? search : '');
+    navigate(`${ROUTES.trips}${qs}`, true, false);
+  };
 
   const parkingById = useMemo(() => {
     const m = new Map<number, ParkingSession>();
@@ -243,7 +295,7 @@ export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
     return m;
   }, [parking]);
 
-  const defaultExpandedTripId = trips.find((t) => t.start_lat !== null && t.start_lon !== null)?.id ?? null;
+  const defaultExpandedTripId = visibleTrips.find((t) => t.start_lat !== null && t.start_lon !== null)?.id ?? null;
   const activeExpandedTripId = expandedTripId === undefined ? defaultExpandedTripId : expandedTripId;
 
   const filteredSentry = useMemo(() => {
@@ -275,10 +327,14 @@ export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
   };
 
   const title = segment === 'parking' ? 'Parking' : segment === 'sentry' ? 'Sentry' : 'Trips';
+  const drivesSubtitle =
+    filtersActive || visibleTrips.length !== trips.length
+      ? `${visibleTrips.length} of ${trips.length} trip${trips.length === 1 ? '' : 's'}`
+      : `${trips.length} trip${trips.length === 1 ? '' : 's'}`;
   const subtitle = !data
     ? 'History'
     : segment === 'drives'
-      ? `${trips.length} trip${trips.length === 1 ? '' : 's'}`
+      ? drivesSubtitle
       : segment === 'parking'
         ? `${parkingSummary.count} session${parkingSummary.count === 1 ? '' : 's'} · ${formatNumber(parkingSummary.kwh, 'kWh', 1)} lost`
         : `${filteredSentry.length} event${filteredSentry.length === 1 ? '' : 's'}`;
@@ -301,6 +357,97 @@ export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
             onChange={(next) => navigate(routeForSegment(next), true)}
             ariaLabel="Activity section"
           />
+
+          {segment === 'drives' && data && trips.length > 0 && (
+            <>
+              <div class="filter-bar" role="toolbar" aria-label="Quick trip filters">
+                <HapticButton
+                  class={filters.range === '7d' ? 'chip-btn filter-chip filter-chip--active' : 'chip-btn filter-chip'}
+                  aria-pressed={filters.range === '7d'}
+                  onClick={() =>
+                    updateFilters({
+                      ...filters,
+                      range: filters.range === '7d' ? null : '7d',
+                      from: null,
+                      to: null,
+                    })
+                  }
+                >
+                  7 days
+                </HapticButton>
+                <HapticButton
+                  class={filters.range === '30d' ? 'chip-btn filter-chip filter-chip--active' : 'chip-btn filter-chip'}
+                  aria-pressed={filters.range === '30d'}
+                  onClick={() =>
+                    updateFilters({
+                      ...filters,
+                      range: filters.range === '30d' ? null : '30d',
+                      from: null,
+                      to: null,
+                    })
+                  }
+                >
+                  30 days
+                </HapticButton>
+                {homeConfigured && (
+                  <HapticButton
+                    class={
+                      filters.place === 'home_any' ? 'chip-btn filter-chip filter-chip--active' : 'chip-btn filter-chip'
+                    }
+                    aria-pressed={filters.place === 'home_any'}
+                    onClick={() =>
+                      updateFilters({
+                        ...filters,
+                        place: filters.place === 'home_any' ? null : 'home_any',
+                      })
+                    }
+                  >
+                    Home
+                  </HapticButton>
+                )}
+                <HapticButton
+                  class={
+                    filterCount > 0 || filters.sort !== 'newest'
+                      ? 'chip-btn filter-chip filter-chip--active'
+                      : 'chip-btn filter-chip'
+                  }
+                  aria-haspopup="dialog"
+                  aria-expanded={filtersOpen}
+                  onClick={() => setFiltersOpen(true)}
+                >
+                  <FilterIcon />
+                  <span>Filters</span>
+                  {filterCount > 0 && <span class="filter-chip__badge num">{filterCount}</span>}
+                </HapticButton>
+              </div>
+
+              {activeChips.length > 0 && (
+                <section class="active-filters" aria-label="Active filters">
+                  {activeChips.map((chip) => (
+                    <HapticButton
+                      key={chip.key}
+                      class="chip-btn active-chip"
+                      aria-label={`Remove ${chip.label} filter`}
+                      onClick={() => updateFilters(chip.clear(filters))}
+                    >
+                      <span>{chip.label}</span>
+                      <span class="active-chip__x" aria-hidden="true">
+                        ×
+                      </span>
+                    </HapticButton>
+                  ))}
+                  {activeChips.length > 1 && (
+                    <HapticButton
+                      class="chip-btn active-chip active-chip--clear"
+                      onClick={() => updateFilters(DEFAULT_TRIP_FILTERS)}
+                    >
+                      Clear all
+                    </HapticButton>
+                  )}
+                </section>
+              )}
+            </>
+          )}
 
           {segment === 'sentry' && data && sentryEvents.length > 0 && (
             <SegmentedControl
@@ -336,9 +483,22 @@ export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
           <EmptyState title="No trips yet" description="Trips appear here after your next drive." />
         )}
 
-        {data && segment === 'drives' && trips.length > 0 && (
+        {data && segment === 'drives' && trips.length > 0 && visibleTrips.length === 0 && (
+          <div class="stack-sm">
+            <EmptyState title="No matching trips" description="Try another filter or clear your filters." />
+            {(filtersActive || filters.sort !== 'newest') && (
+              <div class="filter-empty-reset">
+                <HapticButton class="btn" onClick={() => updateFilters(DEFAULT_TRIP_FILTERS)}>
+                  Reset filters
+                </HapticButton>
+              </div>
+            )}
+          </div>
+        )}
+
+        {data && segment === 'drives' && visibleTrips.length > 0 && (
           <div class="stack">
-            {trips.map((trip) => {
+            {visibleTrips.map((trip) => {
               const dur = durationMs(trip.started_at, trip.ended_at);
               const socUsed =
                 trip.start_soc !== null && trip.end_soc !== null
@@ -347,6 +507,7 @@ export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
               const hasCoords = trip.start_lat !== null && trip.start_lon !== null;
               const isOpen = activeExpandedTripId === trip.id;
               const hasAssisted = typeof trip.assisted_km === 'number' && Number.isFinite(trip.assisted_km);
+              const crossBorder = formatCrossBorderLabel(countryIndex.get(trip.id));
 
               return (
                 <article key={trip.id} class="card list-card">
@@ -370,6 +531,7 @@ export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
                       <div class="list-card__right">
                         <span class="list-card__primary num">{formatNumber(trip.distance_km, 'km', 1)}</span>
                         <div class="list-card__badges">
+                          {crossBorder && <Badge tone="info">{crossBorder}</Badge>}
                           {typeof trip.wh_per_km === 'number' && (
                             <Badge tone="neutral">{formatNumber(trip.wh_per_km, 'Wh/km', 0)}</Badge>
                           )}
@@ -583,6 +745,22 @@ export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
               );
             })}
           </div>
+        )}
+        {segment === 'drives' && (
+          <TripFiltersSheet
+            open={filtersOpen}
+            filters={filters}
+            trips={trips}
+            countryIndex={countryIndex}
+            settings={settings}
+            showAssisted={showAssisted}
+            onApply={(next) => {
+              updateFilters(next);
+              setFiltersOpen(false);
+            }}
+            onReset={() => updateFilters(DEFAULT_TRIP_FILTERS)}
+            onClose={() => setFiltersOpen(false)}
+          />
         )}
       </div>
     </PullToRefresh>

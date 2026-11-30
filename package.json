@@ -1,6 +1,6 @@
 {
   "name": "vroom",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "private": true,
   "description": "Vroom is a private single-user PWA dashboard for Tesla vehicles only, backed by the official Tesla Fleet API and a local telemetry API.",
   "type": "module",
@@ -25,6 +25,7 @@
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",
+    "@rapideditor/country-coder": "^6.0.0",
     "@simplewebauthn/browser": "^14.0.0",
     "@simplewebauthn/server": "^14.1.0",
     "hono": "^4.13.23",

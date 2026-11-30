@@ -14,12 +14,14 @@ export function Sheet({
   title,
   subtitle,
   onClose,
+  footer,
   children,
 }: {
   open: boolean;
   title: string;
   subtitle?: string | undefined;
   onClose: () => void;
+  footer?: ComponentChildren;
   children: ComponentChildren;
 }) {
   useEffect(() => {
@@ -46,13 +48,14 @@ export function Sheet({
         <header class="sheet__header">
           <div>
             <h2 class="sheet__title">{title}</h2>
-            {subtitle && <p class="sheet__subtitle">{subtitle}</p>}
+            {subtitle && <p class="sheet__subtitle num">{subtitle}</p>}
           </div>
           <HapticButton class="sheet__close" onClick={onClose} aria-label="Close">
             Done
           </HapticButton>
         </header>
-        <div class="sheet__body">{children}</div>
+        <div class={footer ? 'sheet__body sheet__body--with-footer' : 'sheet__body'}>{children}</div>
+        {footer && <footer class="sheet__footer">{footer}</footer>}
       </div>
     </div>
   );

@@ -12,7 +12,7 @@ Vroom is a private, single-user dashboard for **Tesla vehicles only** (Model 3, 
 - **Smart Web Push notifications (iOS 16.4+ PWA)** — zero-dependency VAPID (`aes128gcm`) push alerts evaluated locally every ~60 s (never calls Tesla, never wakes the car): car left unlocked, not plugged in at home in the evening, charging finished or interrupted, low tire pressure, windows open with Open-Meteo rain forecast (~1 km rounded coordinates), low battery, Sentry Aware/Panic, and new customer-audience vehicle alerts — with per-type toggles, quiet hours, critical bypasses, dedupe, rate limits, and notification tap deep linking.
 - **Dark vector map with Sentry pins** — the vehicle’s live position, heading, and speed on a MapLibre GL map with OpenFreeMap tiles (no API key or account needed), plus toggleable Sentry Aware/Panic event markers.
 - **Activity history: Drives, Parking drain & Sentry log** — segmented view under **Trips** (`/trips`, `/parking`, `/sentry`):
-  - **Drives** — distance, duration, battery & energy used (`kWh`), efficiency (`Wh/km`), average & max speed, outside temperature, navigation destination, expandable mini-map, and **assisted-driving km & share** (when streamed by HW4 / firmware `2025.44.25.5+`; hidden automatically if absent).
+  - **Drives** — distance, duration, battery & energy used (`kWh`), efficiency (`Wh/km`), average & max speed, outside temperature, navigation destination, expandable mini-map, **assisted-driving km & share** (when streamed by HW4 / firmware `2025.44.25.5+`; hidden automatically if absent), plus client-side **filters & sorting** (period presets & custom range, duration, distance, weekday/weekend, day/night, efficiency, assisted driving, Home, **offline country** from bundled boundaries with zero external geocoder calls, outside temperature, and highway) persisted in the URL.
   - **Parking drain** — idle/phantom drain between drives and charges with kWh & km lost, `%/day` rate, duration, low-confidence flag when asleep, derived cause (**Sentry**, **Climate**, **Overheat protect**, **Standby**), and linked Sentry event counts.
   - **Sentry event log** — timestamped Aware and Panic triggers with All/Panic/Aware filters, inline mini-maps, and one-tap Map jump (no video).
 - **Charging & cost tracking** — classifies sessions as **Home**, **Supercharger**, **DC fast**, or **AC**, shows electrical telemetry (average/peak power, voltage, amps, phases), calculates session costs from your electricity rates, and supports per-session manual cost overrides.
@@ -27,7 +27,7 @@ Vroom is a private, single-user dashboard for **Tesla vehicles only** (Model 3, 
   <img src="docs/screenshots/car.png" alt="Car: live status pill, battery hero, security, climate, tires, battery, and software cards" width="160">
   <img src="docs/screenshots/car-tires.png" alt="Car Tires sheet: top-down tire pressure diagram and per-corner bar readings" width="160">
   <img src="docs/screenshots/map.png" alt="Map: live vehicle position and Sentry event markers on a dark vector map" width="160">
-  <img src="docs/screenshots/trips.png" alt="Trips: recent drives with distance, energy, Wh/km efficiency, assisted-driving share, and destination" width="160">
+  <img src="docs/screenshots/trips.png" alt="Trips: recent drives with quick filter chips, filters sheet, distance, energy, Wh/km efficiency, assisted-driving share, and destination" width="160">
 </p>
 
 <p align="center">

@@ -15,7 +15,7 @@ declare const self: ServiceWorkerGlobalScope;
 declare const __PRECACHE_MANIFEST__: { version: string; urls: string[] };
 
 const MANIFEST = __PRECACHE_MANIFEST__;
-const CACHE = `shell-v4-${MANIFEST.version}`;
+const CACHE = `shell-v5-${MANIFEST.version}`;
 const NEVER_CACHE = [/^\/api(?:\/|$)/, /^\/auth(?:\/|$)/, /^\/healthz$/];
 
 function safeDeepLink(raw: unknown): string {
