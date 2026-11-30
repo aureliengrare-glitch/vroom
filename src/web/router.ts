@@ -50,7 +50,7 @@ type DocumentWithViewTransition = Document & {
 /**
  * Navigate to an in-app route (supports optional ?query and #hash for push notification deep links).
  */
-export function navigate(target: string, replace = false): void {
+export function navigate(target: string, replace = false, transition = true): void {
   const { path, search, hash } = splitTarget(target);
   const full = `${path}${search}${hash}`;
   const currentFull = `${location.pathname}${location.search}${location.hash}`;
@@ -63,7 +63,7 @@ export function navigate(target: string, replace = false): void {
   };
 
   const doc = typeof document !== 'undefined' ? (document as DocumentWithViewTransition) : undefined;
-  if (doc?.startViewTransition && !prefersReducedMotion()) {
+  if (transition && doc?.startViewTransition && !prefersReducedMotion()) {
     try {
       doc.startViewTransition(commit);
       return;

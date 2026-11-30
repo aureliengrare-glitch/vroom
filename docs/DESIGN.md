@@ -1,4 +1,4 @@
-# Vroom v0.4.0 — UI & UX Design
+# Vroom v0.5.0 — UI & UX Design
 
 Short, opinionated design spec for Vroom's iOS-first PWA experience (Tesla vehicles only). Designed primarily for an installed iPhone Home Screen PWA (portrait, one-handed thumb reach, `en-GB` / EU metric defaults), with clean scaling to desktop viewports.
 
@@ -8,15 +8,16 @@ Short, opinionated design spec for Vroom's iOS-first PWA experience (Tesla vehic
 
 ### Bottom Tab Bar (5 tabs)
 
-| Tab          | Route       | Legacy / Sub-routes          | Role                                                                                             |
-| ------------ | ----------- | ---------------------------- | ------------------------------------------------------------------------------------------------ |
-| **Car**      | `/`         | `/?sheet=security\|tires\|…` | Home screen: live vehicle summary and grouped insight cards                                      |
-| **Map**      | `/map`      | `/map?sentry=<id>`           | Full-bleed vector map with live car marker, toggleable Sentry event pins, recenter               |
-| **Trips**    | `/trips`    | `/parking`, `/sentry`        | Activity history segmented into **Drives** (with assisted km), **Parking** drain, **Sentry** log |
-| **Charging** | `/charging` | `/charges` (alias)           | Charging history, charger-type badges, power/electrical details & costs                          |
-| **Stats**    | `/stats`    | —                            | Monthly KPIs (incl. assisted km when present), parking drain breakdown, battery health           |
+| Tab          | Route       | Legacy / Sub-routes          | Role                                                                                                                        |
+| ------------ | ----------- | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| **Car**      | `/`         | `/?sheet=security\|tires\|…` | Home screen: live vehicle summary and grouped insight cards                                                                 |
+| **Map**      | `/map`      | `/map?sentry=<id>`           | Full-bleed vector map with live car marker, toggleable Sentry event pins, recenter                                          |
+| **Trips**    | `/trips`    | `/parking`, `/sentry`        | Activity history segmented into **Drives** (with filters, offline country & assisted km), **Parking** drain, **Sentry** log |
+| **Charging** | `/charging` | `/charges` (alias)           | Charging history, charger-type badges, power/electrical details & costs                                                     |
+| **Stats**    | `/stats`    | —                            | Monthly KPIs (incl. assisted km when present), parking drain breakdown, battery health                                      |
 
 - **Why Parking & Sentry live under the Trips tab**: Keeping the bottom bar at 5 tabs preserves iOS HIG thumb targets and visual balance. Drives, parked intervals between drives/charges, and Sentry triggers while parked are all chronological vehicle activity. A top iOS `SegmentedControl` (**Drives** | **Parking** | **Sentry**) mirrors Charging's filter bar, while dedicated SPA routes (`/parking`, `/sentry`, `/sentry?event=<id>`, `/sentry?parking=<id>`) make push notification deep links direct and bookmarkable while keeping the Trips tab highlighted.
+- **Trips — Drives filter bar & sheet (`/trips`)**: Below the **Drives** | **Parking** | **Sentry** segmented control on the Drives segment only, a horizontally scrollable quick-filter chip row (`44px` hit targets, `10px` radius) provides one-tap toggles for **7 days**, **30 days**, **Home** (hidden when Home is not configured in Settings), and **Filters** (opens the bottom `Sheet` and shows an active filter count badge). Active filters and non-default sort appear above the list as dismissible chips, and the header subtitle switches from `86 trips` to `12 of 86 trips`. The sheet groups Sort, Period (including custom inclusive from/to dates in `TIME_ZONE`), Duration, Distance, Day (weekday/weekend), Time of day (day `07:00–19:00` / night), Efficiency, Assisted driving (hidden when absent), Home, Country (computed 100% offline from bundled boundaries, displayed via `Intl.DisplayNames`), Outside temperature, and Highway, with sticky **Reset** and **Apply** buttons. All filter and sort state is persisted in `/trips` URL query parameters (`range`, `from`, `to`, `duration`, `distance`, `when`, `light`, `efficiency`, `assisted`, `place`, `country`, `temp`, `highway`, `sort`) so reloads and iOS back navigation preserve the view.
 - **Settings (`/settings`)** is reached from a gear button in the **Car** header (iOS pattern), not a 6th tab. Includes the **Notifications** group (`/settings#notifications`), charging prices, Home location, tire threshold, Haptics toggle, and account controls (backup passkey, sign out).
 - **Backward compatibility**: `/charges` remains registered in both the server SPA fallback and client router, automatically aliasing/redirecting to `/charging` without losing bookmarks or Home Screen deep links. `/login` and `/setup` remain unchanged.
 
@@ -28,7 +29,7 @@ Short, opinionated design spec for Vroom's iOS-first PWA experience (Tesla vehic
 4. **Grouped Insight Cards** _(each tappable to open an iOS-style bottom detail sheet)_:
    - **Security**: At-a-glance verdict — green `"Car is secure"` _only_ when lock state, all 6 doors/trunks, and all 4 windows are known and closed; amber/red issue summary when unlocked or anything is open; neutral `"Status incomplete"` when any required signal is missing (never claims secure without data). **Sentry Mode** is shown separately as its own pill/row. Detail sheet shows every door, trunk/frunk, all 4 windows, charge port door, and Sentry state.
    - **Climate**: Inside & outside °C, HVAC state (`Off` / `On` / `Preconditioning` / `Overheat protect`), active badges (`A/C`, `Dog Mode`, `Camp Mode`, `Keep Climate`, `Defrost`). Detail sheet lists all climate settings including Cabin Overheat Protection.
-   - **Tires**: Compact top-down car silhouette SVG with all 4 corner pressures (bar) positioned at FL/FR/RL/RR. Pressures below the user-configured threshold (default `2.6 bar`) or flagged by `TpmsSoftWarnings` / `TpmsHardWarnings` highlight in amber (soft/low) or red (hard). Detail sheet explains active warnings and links directly to Settings to adjust the threshold.
+   - **Tires**: Compact top-down car silhouette SVG with all 4 corner pressures (bar) positioned at FL/FR/RL/RR, keeping last-known readings when a later TPMS sample is empty. Pressures below the user-configured threshold (default `2.6 bar`) or flagged by `TpmsSoftWarnings` / `TpmsHardWarnings` highlight in amber (soft/low) or red (hard). The badge only says `"All OK"` when all four corners are present, fresh (≤ 15 min), and above threshold with no warnings; otherwise it shows warnings, `"Partial X/4"`, or `"Last seen … ago"` (with relative last-seen time on the card and sheet). Detail sheet explains active warnings and links directly to Settings to adjust the threshold.
    - **Battery**: Pack energy remaining / nominal full pack (kWh), rated vs estimated range, module min/max temperature (°C), battery heater status. Detail sheet embeds the **Battery Health** daily trend chart (`range_at_100_km` & nominal full pack kWh over time).
    - **Software & Alerts**: Current firmware version, pending/downloading/installing update banner (version, progress %, scheduled start, duration), plus active vehicle alerts (Customer audience first, then Service) and recent history in the detail sheet.
 
@@ -126,14 +127,14 @@ Every card and screen has a clear, actionable empty state when telemetry or hist
 | Surface                  | Empty-state message                                                                                                                                    |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **Security card**        | `"Status incomplete"` — lists missing signals (e.g. `"Waiting for doors, windows"`)                                                                    |
-| **Tires card**           | `"No tire data yet — the car sends it after its next drive."`                                                                                          |
+| **Tires card**           | `"No valid tire pressures stored yet — readings appear after a valid TPMS update, and the last known value is kept if a later update is empty."`       |
 | **Climate card**         | `"No climate data yet — readings appear once the car wakes."`                                                                                          |
 | **Battery card**         | `"No battery telemetry yet — waiting for the next vehicle report."`                                                                                    |
 | **Battery health chart** | `"Not enough history yet — daily snapshots appear after a few days above 50% SoC."`                                                                    |
 | **Software & alerts**    | `"Up to date"` (no update) / `"No vehicle alerts recorded."`                                                                                           |
 | **Charging view**        | `"No charge sessions yet — AC and DC sessions will appear here."`                                                                                      |
 | **Charging costs**       | `"Set price"` prompt linking to Settings when a charger class has no configured rate                                                                   |
-| **Trips view**           | `"No trips yet — trips appear here after your next drive."`                                                                                            |
+| **Trips view**           | `"No trips yet — trips appear here after your next drive."` / `"No matching trips — try another filter or clear your filters."` (with Reset button)    |
 | **Parking drain**        | `"No parking sessions yet — idle drain sessions appear here between drives and charges."`                                                              |
 | **Sentry event log**     | `"No Sentry events yet — Sentry Aware and Panic events will appear here with time and location."`                                                      |
 | **Assisted driving**     | Hidden entirely (no empty zeros) when the vehicle has never streamed `SelfDrivingMilesSinceReset`                                                      |

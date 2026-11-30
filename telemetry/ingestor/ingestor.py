@@ -71,6 +71,14 @@ NAV_SIGNALS = {
     "ExpectedEnergyPercentAtTripArrival",
     "RouteTrafficMinutesDelay",
 }
+# TPMS pressure signals briefly report invalid/empty at drive start and park. Keep the last valid
+# numeric reading in vehicle_latest while still logging every raw sample in telemetry_events.
+TPMS_PRESSURE_SIGNALS = {
+    "TpmsPressureFl",
+    "TpmsPressureFr",
+    "TpmsPressureRl",
+    "TpmsPressureRr",
+}
 
 # Columns added after the first schema. Each is nullable, so rows that predate it stay valid.
 # Hidden accumulators (trips.outside_temp_*, charges.power_*) feed the values derived at close and
@@ -1253,7 +1261,11 @@ def store_event(vin: str, signal: str, value: Any, ts: datetime, raw: Any) -> No
         """,
         (iso(ts), vin, signal, text, number, raw_json),
     )
-    upsert_latest(vin, signal, text, number, ts)
+    if signal in TPMS_PRESSURE_SIGNALS:
+        if not invalid and not isinstance(value, bool) and number is not None and math.isfinite(number):
+            upsert_latest(vin, signal, text, number, ts)
+    else:
+        upsert_latest(vin, signal, text, number, ts)
 
     if signal in NAV_SIGNALS:
         update_trip_destination(vin, signal, text)

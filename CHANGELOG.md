@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-30
+
+### Added
+
+- **Trips filters & sorting (Drives segment)** — filter and sort drives client-side on `/trips` using a horizontally scrollable quick-filter bar (**7 days**, **30 days**, **Home**, and **Filters** with active count badge), dismissible active filter chips, and an iOS-style bottom filter sheet with **Reset** and **Apply**:
+  - **Period**: 7 days, 30 days, this month, this year, or a custom inclusive from/to date range — all evaluated in the configured `TIME_ZONE`.
+  - **Duration & distance**: `< 15 min`, `15–60 min`, `1–3 h`, `3 h+` (open trips excluded from duration filters and duration sort), and `< 10 km`, `10–50 km`, `50–150 km`, `150+ km`.
+  - **Day & time of day**: weekday vs weekend (Sat/Sun) and daytime (`07:00–19:00`) vs night in `TIME_ZONE`.
+  - **Efficiency**: `< 150`, `150–200`, `> 200 Wh/km` (ignores trips without `wh_per_km` or shorter than `0.5 km`).
+  - **Assisted driving**: with, without, or mostly (`≥ 50%`), hidden automatically when no trips have assisted-driving data.
+  - **Home**: from home, to home, or either end at Home, matched strictly against the configured Home coordinates and radius (never Tesla navigation destination fields).
+  - **Offline country**: computed 100% locally in the browser from trip start/end coordinates using bundled country boundaries (`@rapideditor/country-coder`, zero external geocoder or network calls), displayed with localized country names (`Intl.DisplayNames`) and compact cross-border badges (e.g. `ES → FR`) when start and end countries differ.
+  - **Outside temperature & highway**: cold (`< 10 °C`), mild (`10–25 °C`), hot (`> 25 °C`), plus a **Highway** filter (`avg ≥ 80 km/h` or `max ≥ 110 km/h`).
+  - **Sorting & URL persistence**: newest (default), oldest, longest distance, longest duration, and most efficient (missing values sort last), with all active filters and sort persisted in `/trips` query parameters so reloads and iOS back navigation restore the view.
+
+### Changed
+
+- **Trips fetch limit** — bumped `/api/trips` fetch on the Trips screen from `limit=200` to `limit=1000` so filters cover more history without changing the ingestor.
+- **Trips subtitle & empty state** — shows `X of Y trips` while filters are active, with a dedicated **No matching trips** empty state and one-tap reset distinct from **No trips yet**.
+- **Service worker** — precache namespace bumped to `shell-v5-*` so installed PWAs pick up the new app shell cleanly.
+
+### Fixed
+
+- **Last-known tire pressures (TPMS)** — the telemetry ingestor (`telemetry/ingestor/ingestor.py`) now keeps the last valid numeric reading and `updated_at` in `vehicle_latest` for `TpmsPressureFl`, `TpmsPressureFr`, `TpmsPressureRl`, and `TpmsPressureRr` when Tesla sends a brief empty/invalid TPMS sample at drive start or park (every raw sample is still logged in `telemetry_events`, and navigation/other signal clearing from v0.4.2 is unchanged). On the Car screen, the **Tires** card and detail sheet keep showing the last known pressure per corner, display a relative **Last seen … ago** timestamp whenever readings are stale (> 15 min) or incomplete, and never badge **All OK** when any corner is missing or stale (showing **Partial X/4** or **Last seen … ago** instead, while low-pressure and TPMS warnings continue to take priority).
+
 ## [0.4.2] - 2026-11-30
 
 ### Fixed
@@ -92,7 +117,8 @@ First public release of Vroom, a self-hosted PWA dashboard for Tesla vehicles on
 - Installable PWA with a same-origin service worker.
 - Self-hosted Node.js API (Hono) that proxies a fixed set of read-only queries to a local Fleet Telemetry stack (official `tesla/fleet-telemetry`, Mosquitto, a Python ingestor, and Caddy), included under `telemetry/`.
 
-[Unreleased]: https://github.com/aureliengrare-glitch/vroom/compare/v0.4.2...HEAD
+[Unreleased]: https://github.com/aureliengrare-glitch/vroom/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/aureliengrare-glitch/vroom/releases/tag/v0.5.0
 [0.4.2]: https://github.com/aureliengrare-glitch/vroom/releases/tag/v0.4.2
 [0.4.1]: https://github.com/aureliengrare-glitch/vroom/releases/tag/v0.4.1
 [0.4.0]: https://github.com/aureliengrare-glitch/vroom/releases/tag/v0.4.0

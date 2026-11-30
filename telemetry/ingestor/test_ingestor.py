@@ -1020,6 +1020,76 @@ class IngestorTest(unittest.TestCase):
         self.assertIsNone(t_too_late["assisted_pct"])
         self.assertIsNone(t_too_late["assisted_reset_detected"])
 
+    def test_tpms_retains_last_known_value_in_latest_while_logging_invalid_events(self) -> None:
+        def latest_full(signal: str) -> sqlite3.Row | None:
+            return ingestor.db().execute(
+                "SELECT value_text, value_num, updated_at FROM vehicle_latest WHERE vin=? AND signal_name=?",
+                (VIN, signal),
+            ).fetchone()
+
+        t0 = minutes(0)
+        t1 = minutes(5)
+        t2 = minutes(6)
+        t3 = minutes(7)
+        t4 = minutes(20)
+
+        # 1. Valid TPMS pressure is stored in vehicle_latest for each corner.
+        for signal, pressure in (
+            ("TpmsPressureFl", 2.9),
+            ("TpmsPressureFr", 2.85),
+            ("TpmsPressureRl", 2.8),
+            ("TpmsPressureRr", 2.75),
+        ):
+            self.store_at(signal, pressure, t0)
+            row = latest_full(signal)
+            self.assertIsNotNone(row)
+            assert row is not None
+            self.assertEqual(row["value_num"], pressure)
+            self.assertEqual(row["updated_at"], ingestor.iso(t0))
+
+        # 2. Invalid / empty / null TPMS samples leave previous good value and updated_at intact
+        #    in vehicle_latest, while still inserting rows into telemetry_events.
+        for ts, bad_value in ((t1, INVALID), (t2, ""), (t3, None)):
+            self.store_at("TpmsPressureFl", bad_value, ts)
+            row = latest_full("TpmsPressureFl")
+            assert row is not None
+            self.assertEqual(row["value_num"], 2.9)
+            self.assertEqual(row["value_text"], "2.9")
+            self.assertEqual(row["updated_at"], ingestor.iso(t0))
+
+        events = ingestor.db().execute(
+            "SELECT ts, value_text, value_num FROM telemetry_events WHERE vin=? AND signal_name=? ORDER BY id",
+            (VIN, "TpmsPressureFl"),
+        ).fetchall()
+        self.assertEqual(len(events), 4)
+        self.assertEqual(events[0]["value_num"], 2.9)
+        for ev, expected_ts in zip(events[1:], (t1, t2, t3)):
+            self.assertEqual(ev["ts"], ingestor.iso(expected_ts))
+            self.assertEqual(ev["value_text"], "")
+            self.assertIsNone(ev["value_num"])
+
+        # 3. A later valid TPMS updates vehicle_latest (both value and updated_at).
+        self.store_at("TpmsPressureFl", 2.95, t4)
+        updated = latest_full("TpmsPressureFl")
+        assert updated is not None
+        self.assertEqual(updated["value_num"], 2.95)
+        self.assertEqual(updated["value_text"], "2.95")
+        self.assertEqual(updated["updated_at"], ingestor.iso(t4))
+
+        # 4. Regression guard (v0.4.2): non-TPMS signals (navigation, etc.) still clear vehicle_latest.
+        self.store_at("DestinationName", "Airport", t0)
+        self.store_at("MinutesToArrival", 18, t0)
+        self.store_at("OutsideTemp", 14.5, t0)
+        self.store_at("DestinationName", INVALID, t1)
+        self.store_at("MinutesToArrival", INVALID, t1)
+        self.store_at("OutsideTemp", INVALID, t1)
+        for cleared_signal in ("DestinationName", "MinutesToArrival", "OutsideTemp"):
+            cleared = latest_full(cleared_signal)
+            assert cleared is not None
+            self.assertEqual(cleared["value_text"], "", cleared_signal)
+            self.assertIsNone(cleared["value_num"], cleared_signal)
+            self.assertEqual(cleared["updated_at"], ingestor.iso(t1), cleared_signal)
+
 
 if __name__ == "__main__":
     unittest.main()

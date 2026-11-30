@@ -1,48 +1,8 @@
 import type { Corner, TireStatus } from '../../shared/signals.ts';
 import { formatNumber, MISSING } from '../lib/format.ts';
+import { type CornerEval, evaluateTires, hasAnyTireData, type TireTone } from '../lib/tires.ts';
 
-export type TireTone = 'ok' | 'warn' | 'danger' | 'unknown';
-
-export interface CornerEval {
-  corner: Corner;
-  label: string;
-  pressureBar: number | null;
-  soft: boolean;
-  hard: boolean;
-  low: boolean;
-  tone: TireTone;
-}
-
-const CORNER_LABELS: Record<Corner, string> = {
-  fl: 'Front left',
-  fr: 'Front right',
-  rl: 'Rear left',
-  rr: 'Rear right',
-};
-
-export function evaluateTires(tires: TireStatus, lowThresholdBar: number): CornerEval[] {
-  const corners: Corner[] = ['fl', 'fr', 'rl', 'rr'];
-  return corners.map((corner) => {
-    const pressureBar = tires.pressures[corner]?.value ?? null;
-    const soft = tires.softWarnings?.value[corner] ?? false;
-    const hard = tires.hardWarnings?.value[corner] ?? false;
-    const low = pressureBar !== null && pressureBar < lowThresholdBar;
-    let tone: TireTone = 'unknown';
-    if (hard) tone = 'danger';
-    else if (soft || low) tone = 'warn';
-    else if (pressureBar !== null) tone = 'ok';
-    return { corner, label: CORNER_LABELS[corner], pressureBar, soft, hard, low, tone };
-  });
-}
-
-export function hasAnyTireData(tires: TireStatus): boolean {
-  return (
-    tires.pressures.fl !== null ||
-    tires.pressures.fr !== null ||
-    tires.pressures.rl !== null ||
-    tires.pressures.rr !== null
-  );
-}
+export { type CornerEval, evaluateTires, hasAnyTireData, type TireTone };
 
 function TirePill({ item, side }: { item: CornerEval; side: 'left' | 'right' }) {
   return (

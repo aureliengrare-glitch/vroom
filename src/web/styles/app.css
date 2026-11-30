@@ -677,6 +677,13 @@ body {
   color: var(--muted);
 }
 
+.tire-last-seen {
+  margin-top: 8px;
+  font-size: 0.78rem;
+  color: var(--muted);
+  text-align: center;
+}
+
 /* Battery metric strip */
 .metric-strip {
   display: grid;
@@ -986,6 +993,17 @@ body {
   padding: 16px 18px calc(env(safe-area-inset-bottom) + 28px);
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
+}
+
+.sheet__body--with-footer {
+  padding-bottom: 18px;
+}
+
+.sheet__footer {
+  flex-shrink: 0;
+  padding: 12px 18px calc(env(safe-area-inset-bottom) + 14px);
+  border-top: 1px solid var(--border);
+  background: var(--surface);
 }
 
 .sheet-section-label {
@@ -1972,6 +1990,216 @@ body {
   color: var(--warn);
 }
 
+/* Trip filters: quick chip bar, active dismissible chips & bottom sheet controls */
+.filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  flex-wrap: nowrap;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+
+.filter-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.filter-bar > .haptic-wrap {
+  flex-shrink: 0;
+}
+
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 0.84rem;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.filter-chip--active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.filter-chip__badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: var(--accent-contrast);
+  color: var(--accent);
+}
+
+.active-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.active-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.active-chip__x {
+  font-size: 1rem;
+  line-height: 1;
+  color: var(--muted);
+}
+
+.active-chip--clear {
+  background: transparent;
+  border-color: transparent;
+  color: var(--accent);
+  padding: 0 8px;
+}
+
+.filter-empty-reset {
+  display: flex;
+  justify-content: center;
+}
+
+.filter-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.filter-group__header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.filter-group__hint {
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.filter-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.filter-option {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.filter-option--active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.filter-date-row {
+  margin-top: 2px;
+}
+
+.country-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.country-list > .haptic-wrap {
+  width: 100%;
+}
+
+.country-row {
+  appearance: none;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.country-row--active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.country-row__count {
+  font-size: 0.8rem;
+  font-weight: 600;
+  opacity: 0.78;
+}
+
+.filter-sheet-footer {
+  display: flex;
+  gap: 10px;
+}
+
+.filter-sheet-footer > .haptic-wrap,
+.filter-sheet-footer__btn {
+  flex: 1;
+}
+
 .sentry-actions {
   display: flex;
   align-items: center;
@@ -2112,6 +2340,8 @@ body {
   .card--tap,
   .btn,
   .segmented__btn,
+  .filter-chip,
+  .filter-option,
   .ptr__indicator,
   .trip-map-toggle__icon,
   .ios-switch,

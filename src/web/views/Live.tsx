@@ -19,7 +19,7 @@ import { LineChart } from '../components/Charts.tsx';
 import { HapticButton } from '../components/Haptic.tsx';
 import { PullToRefresh } from '../components/PullToRefresh.tsx';
 import { Sheet } from '../components/Sheet.tsx';
-import { evaluateTires, hasAnyTireData, TireDiagram } from '../components/TireDiagram.tsx';
+import { TireDiagram } from '../components/TireDiagram.tsx';
 import {
   Badge,
   type BadgeTone,
@@ -34,11 +34,12 @@ import {
 import { batteryHealthSeries } from '../lib/aggregate.ts';
 import { formatDateTime, formatMinutes, formatNumber, formatTeslaTimestamp, MISSING } from '../lib/format.ts';
 import { useSettings } from '../lib/settings-context.tsx';
+import { summarizeTires, TIRE_STALE_MS, TIRES_EMPTY_COPY } from '../lib/tires.ts';
 import { usePolling } from '../lib/use-polling.ts';
 import { navigate, ROUTES, useLocationSearch } from '../router.ts';
 
 const POLL_MS = 30_000;
-const STALE_MS = 15 * 60_000;
+const STALE_MS = TIRE_STALE_MS;
 
 type DetailSheet = 'security' | 'climate' | 'tires' | 'battery' | 'software' | null;
 
@@ -264,12 +265,12 @@ export function LiveView({ appName }: { appName: string }) {
     .filter(Boolean)
     .join(' · ');
 
-  const tireEval = useMemo(
-    () => (status ? evaluateTires(status.tires, settings.tireLowPressureBar) : []),
+  const tireSummary = useMemo(
+    () => (status ? summarizeTires(status.tires, settings.tireLowPressureBar) : null),
     [status, settings.tireLowPressureBar],
   );
-  const tireWarnings = useMemo(() => tireEval.filter((t) => t.tone === 'warn' || t.tone === 'danger'), [tireEval]);
-  const hasTires = status ? hasAnyTireData(status.tires) : false;
+  const tireEval = tireSummary?.corners ?? [];
+  const hasTires = tireSummary?.hasData ?? false;
 
   const hasClimate = Boolean(
     status &&
@@ -497,26 +498,29 @@ export function LiveView({ appName }: { appName: string }) {
               <div class="card__header">
                 <span class="card__title">Tires</span>
                 <div class="card__right-inline">
-                  {hasTires && (
-                    <Badge
-                      tone={
-                        tireWarnings.some((t) => t.tone === 'danger')
-                          ? 'danger'
-                          : tireWarnings.length > 0
-                            ? 'warn'
-                            : 'ok'
-                      }
-                    >
-                      {tireWarnings.length > 0 ? `${tireWarnings.length} low` : 'All OK'}
+                  {tireSummary?.badge && (
+                    <Badge tone={tireSummary.badge.tone}>
+                      {tireSummary.badge.kind === 'stale' && tireSummary.latestUpdatedAt ? (
+                        <RelativeTime iso={tireSummary.latestUpdatedAt} prefix="Last seen" />
+                      ) : (
+                        tireSummary.badge.label
+                      )}
                     </Badge>
                   )}
                   <ChevronRight />
                 </div>
               </div>
               {hasTires ? (
-                <TireDiagram tires={status.tires} lowThresholdBar={settings.tireLowPressureBar} />
+                <>
+                  <TireDiagram tires={status.tires} lowThresholdBar={settings.tireLowPressureBar} />
+                  {tireSummary?.showLastSeen && tireSummary.badge?.kind !== 'stale' && tireSummary.latestUpdatedAt && (
+                    <div class="tire-last-seen">
+                      <RelativeTime iso={tireSummary.latestUpdatedAt} prefix="Last seen" />
+                    </div>
+                  )}
+                </>
               ) : (
-                <p class="card-empty">No tire data yet — the car sends it after its next drive.</p>
+                <p class="card-empty">{TIRES_EMPTY_COPY}</p>
               )}
             </HapticButton>
 
@@ -776,6 +780,12 @@ export function LiveView({ appName }: { appName: string }) {
               {hasTires ? (
                 <>
                   <TireDiagram tires={status.tires} lowThresholdBar={settings.tireLowPressureBar} />
+                  {tireSummary?.showLastSeen && tireSummary.latestUpdatedAt && (
+                    <div class="tire-last-seen">
+                      <RelativeTime iso={tireSummary.latestUpdatedAt} prefix="Last seen" /> ·{' '}
+                      {formatDateTime(tireSummary.latestUpdatedAt)}
+                    </div>
+                  )}
                   <div class="inset-group">
                     {tireEval.map((item) => (
                       <div key={item.corner} class="kv-row">
@@ -793,7 +803,7 @@ export function LiveView({ appName }: { appName: string }) {
                   </div>
                 </>
               ) : (
-                <p class="card-empty">No tire data yet — the car sends it after its next drive.</p>
+                <p class="card-empty">{TIRES_EMPTY_COPY}</p>
               )}
               <HapticButton
                 class="btn btn--full"
