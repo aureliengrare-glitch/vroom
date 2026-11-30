@@ -487,14 +487,14 @@ pre,
   gap: 8px 16px;
 }
 
-.footer a {
+a.footer-link {
   color: var(--muted);
   min-height: 44px;
   display: inline-flex;
   align-items: center;
 }
 
-.footer a:hover {
+a.footer-link:hover {
   color: var(--text);
 }
 
@@ -520,7 +520,7 @@ pre,
   letter-spacing: -0.04em;
 }
 
-.error-page p {
+.error-page .error-main p {
   margin: 0 0 12px;
   color: var(--muted);
 }
