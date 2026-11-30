@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-11-30
+
+### Changed
+
+- **Trips filter chrome** — the full-width quick-filter chip row (**7 days**, **30 days**, **Home**, **Filters**) is gone so the Drives list gains a row of vertical space. A **Filters** icon button now sits in the Trips header next to Refresh (same 44px `icon-btn` target and haptic feedback, with a small badge for the number of active filters), and is hidden on the Parking and Sentry segments. Quick presets (**7 days**, **30 days**, and **Home** when Home is configured) move to the top of the existing filter sheet. When any filter or a non-default sort is active, the header subtitle becomes `12 of 86 trips · Clear`; no extra chip row is shown when nothing is active. Filter and sort state remains persisted in the `/trips` URL.
+
 ## [0.5.0] - 2026-11-30
 
 ### Added
@@ -117,7 +123,8 @@ First public release of Vroom, a self-hosted PWA dashboard for Tesla vehicles on
 - Installable PWA with a same-origin service worker.
 - Self-hosted Node.js API (Hono) that proxies a fixed set of read-only queries to a local Fleet Telemetry stack (official `tesla/fleet-telemetry`, Mosquitto, a Python ingestor, and Caddy), included under `telemetry/`.
 
-[Unreleased]: https://github.com/aureliengrare-glitch/vroom/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/aureliengrare-glitch/vroom/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/aureliengrare-glitch/vroom/releases/tag/v0.5.1
 [0.5.0]: https://github.com/aureliengrare-glitch/vroom/releases/tag/v0.5.0
 [0.4.2]: https://github.com/aureliengrare-glitch/vroom/releases/tag/v0.4.2
 [0.4.1]: https://github.com/aureliengrare-glitch/vroom/releases/tag/v0.4.1

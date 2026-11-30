@@ -267,6 +267,11 @@ body {
   margin-top: 4px;
 }
 
+.view-subtitle__dot {
+  color: var(--muted);
+  margin: 0 -2px;
+}
+
 .view--center {
   min-height: 100dvh;
   display: flex;
@@ -1219,6 +1224,13 @@ body {
   cursor: pointer;
 }
 
+.view-subtitle .link-btn {
+  min-height: 0;
+  padding: 0;
+  font-size: inherit;
+  line-height: inherit;
+}
+
 .trip-map-toggle {
   display: flex;
   align-items: center;
@@ -1636,6 +1648,29 @@ body {
   justify-content: center;
   cursor: pointer;
   flex-shrink: 0;
+  position: relative;
+}
+
+.icon-btn--active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.icon-btn__badge {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  font-size: 0.62rem;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  pointer-events: none;
 }
 
 .spin {
@@ -1990,14 +2025,17 @@ body {
   color: var(--warn);
 }
 
-/* Trip filters: quick chip bar, active dismissible chips & bottom sheet controls */
+/* Trip filters: header icon badge, sheet quick presets, and bottom sheet controls */
 .filter-bar {
   display: flex;
   align-items: center;
   gap: 8px;
   overflow-x: auto;
   flex-wrap: nowrap;
-  padding-bottom: 2px;
+  margin: 0;
+  padding: 0 0 2px;
+  border: 0;
+  min-inline-size: 0;
   scrollbar-width: none;
 }
 
