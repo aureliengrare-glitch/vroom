@@ -10,6 +10,7 @@ import {
 import { apiGetSettings, apiSaveChargeCost, apiSaveSettings } from '../api.ts';
 import { setHapticsEnabled } from './haptics.ts';
 import { useI18n } from './i18n.tsx';
+import { refreshPushSubscriptionLocale } from './push.ts';
 
 export interface SettingsContextValue {
   settings: AppSettings;
@@ -32,7 +33,7 @@ const SettingsContext = createContext<SettingsContextValue>({
 });
 
 export function SettingsProvider({ authenticated, children }: { authenticated: boolean; children: ComponentChildren }) {
-  const { setPref, t } = useI18n();
+  const { locale, setPref, t } = useI18n();
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [chargeCosts, setChargeCosts] = useState<ChargeCostOverride[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -76,6 +77,11 @@ export function SettingsProvider({ authenticated, children }: { authenticated: b
       });
     return () => ctrl.abort();
   }, [authenticated, setPref, t]);
+
+  useEffect(() => {
+    if (!authenticated || !loaded) return;
+    void refreshPushSubscriptionLocale(locale);
+  }, [authenticated, loaded, locale]);
 
   const saveSettings = useCallback(
     async (patch: SettingsPatch): Promise<AppSettings> => {

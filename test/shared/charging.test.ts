@@ -121,11 +121,50 @@ describe('charging cost', () => {
 });
 
 describe('alerts', () => {
-  it('maps known names and humanises the rest', () => {
-    expect(alertLabel('TirePressureLow')).toBe('Low tire pressure');
-    expect(alertLabel('ChargePortDoorOpen')).toBe('Charge port door open');
-    expect(alertLabel('SomeNewAlertName')).toBe('Some new alert name');
-    expect(alertLabel('low_tire_pressure')).toBe('Low tire pressure');
+  it('maps known names, ECU-prefixed codes, and normalized variants across locales', () => {
+    expect(alertLabel('TirePressureLow', 'en')).toBe('Low tire pressure');
+    expect(alertLabel('ChargePortDoorOpen', 'en')).toBe('Charge port door open');
+    expect(alertLabel('low_tire_pressure', 'en')).toBe('Low tire pressure');
+    expect(alertLabel('low_tire_pressure', 'fr')).toBe('Pression des pneus basse');
+
+    expect(alertLabel('VCSEC_a260_prsntPhoneKeyDisconnected', 'en')).toBe('Phone key disconnected');
+    expect(alertLabel('VCSEC_a260_prsntPhoneKeyDisconnected', 'fr')).toBe('Clé téléphone déconnectée');
+    expect(alertLabel('prsntPhoneKeyDisconnected', 'fr')).toBe('Clé téléphone déconnectée');
+    expect(alertLabel('APP_w269_autopilotLimited', 'fr')).toBe('Autopilot limité');
+    expect(alertLabel('APP_w304_lssCamBlockedStatus', 'fr')).toBe('Caméra bloquée');
+    expect(alertLabel('APP_w264_lssFault', 'fr')).toBe('Anomalie du maintien de voie');
+    expect(alertLabel('GTW_w396_alreadyInReverse', 'fr')).toBe('Déjà en marche arrière');
+    expect(alertLabel('UI_a001_DriverDoorOpen', 'fr')).toBe('Porte conducteur ouverte');
+    expect(alertLabel('DI_a191_brakeShiftReq', 'fr')).toBe('Appuyez sur le frein pour passer une vitesse');
+
+    // Sibling suffixes with arbitrary ECU prefixes
+    expect(alertLabel('UI_a002_PassengerDoorOpen', 'fr')).toBe('Porte passager ouverte');
+    expect(alertLabel('UI_a005_FrontTrunkOpen', 'fr')).toBe('Coffre avant ouvert');
+    expect(alertLabel('UI_a006_RearTrunkOpen', 'en')).toBe('Trunk open');
+    expect(alertLabel('VCSEC_a261_PhoneKeyNotPresent', 'en')).toBe('Phone key not detected');
+    expect(alertLabel('APP_w270_AutopilotUnavailable', 'fr')).toBe('Autopilot indisponible');
+  });
+
+  it('humanises only clean unknown names in English and falls back to generic otherwise', () => {
+    expect(alertLabel('SomeNewAlertName', 'en')).toBe('Some new alert name');
+    expect(alertLabel('SomeNewAlertName', 'fr')).toBe('La voiture a signalé une alerte.');
+
+    for (const bad of [
+      'XYZ_z999_prsntSomethingWeird',
+      'VCSEC_a260_a260Fault',
+      'BMS_f012_hvILFault',
+      'APP_w999_lssSomething',
+      'VCSEC_rawCode',
+    ]) {
+      const en = alertLabel(bad, 'en');
+      const fr = alertLabel(bad, 'fr');
+      expect(en).toBe('The car reported an alert.');
+      expect(fr).toBe('La voiture a signalé une alerte.');
+      for (const forbidden of ['XYZ', 'z999', 'prsnt', 'VCSEC', 'BMS', 'APP', 'a260', 'lss']) {
+        expect(en).not.toContain(forbidden);
+        expect(fr).not.toContain(forbidden);
+      }
+    }
   });
 
   it('ranks Customer first, then Service, ServiceFix, unknown', () => {

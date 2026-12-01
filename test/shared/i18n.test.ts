@@ -33,6 +33,19 @@ describe('i18n catalogs', () => {
       });
     }
   });
+
+  it('has no em dashes or en dashes in push or alert strings across all locales', () => {
+    const forbidden = /[\u2013\u2014]/;
+    for (const locale of LOCALES) {
+      for (const [k, v] of Object.entries(catalogs[locale].push)) {
+        expect(v, `${locale}.push.${k}`).not.toMatch(forbidden);
+      }
+      for (const [k, v] of Object.entries(catalogs[locale].alerts)) {
+        expect(v, `${locale}.alerts.${k}`).not.toMatch(forbidden);
+      }
+      expect(catalogs[locale].push.testTitle, `${locale}.push.testTitle`).toBe('Vroom');
+    }
+  });
 });
 
 describe('locale resolution', () => {

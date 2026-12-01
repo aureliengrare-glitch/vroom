@@ -29,7 +29,7 @@ export interface PushStore {
   hasEventKey(eventKey: string): boolean;
   lastSentAtForType(type: NotificationType): number | null;
   countSentSince(sinceMs: number): number;
-  recordSent(eventKey: string, type: NotificationType, now: number): void;
+  recordSent(eventKey: string, type: NotificationType, now: number, title?: string | null, body?: string | null): void;
   purgeOldLogs(beforeMs: number): void;
 }
 
@@ -174,10 +174,10 @@ export class SqlitePushStore implements PushStore {
     return row.n;
   }
 
-  recordSent(eventKey: string, type: NotificationType, now: number): void {
+  recordSent(eventKey: string, type: NotificationType, now: number, title?: string | null, body?: string | null): void {
     this.#db
-      .prepare('INSERT OR IGNORE INTO notification_log (event_key, type, sent_at) VALUES (?, ?, ?)')
-      .run(eventKey, type, now);
+      .prepare('INSERT OR IGNORE INTO notification_log (event_key, type, sent_at, title, body) VALUES (?, ?, ?, ?, ?)')
+      .run(eventKey, type, now, title ?? null, body ?? null);
   }
 
   purgeOldLogs(beforeMs: number): void {

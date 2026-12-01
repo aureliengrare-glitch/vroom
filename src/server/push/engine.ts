@@ -248,7 +248,7 @@ export class NotificationEngine {
             urgency: 'high',
             payload: {
               title: 'Car left unlocked',
-              body: `Parked and unlocked for ${mins} min.`,
+              body: `Unlocked and parked for ${mins} min.`,
               url: '/?sheet=security',
               tag: 'vroom-car-unlocked',
             },
@@ -282,9 +282,7 @@ export class NotificationEngine {
             payload: {
               title: 'Car not plugged in at home',
               body:
-                soc !== null
-                  ? `Battery is at ${Math.round(soc)}% and the charger is disconnected.`
-                  : 'Your vehicle is parked at home and unplugged.',
+                soc !== null ? `Battery at ${Math.round(soc)}%. Charger disconnected.` : 'Parked at home, unplugged.',
               url: '/',
               tag: 'vroom-not-plugged-in',
             },
@@ -328,8 +326,8 @@ export class NotificationEngine {
               title: 'Charging complete',
               body:
                 soc !== null
-                  ? `Battery reached ${Math.round(soc)}%${limit !== null ? ` (limit ${Math.round(limit)}%)` : ''}.`
-                  : 'Charging session completed.',
+                  ? `Battery at ${Math.round(soc)}%${limit !== null ? ` (limit ${Math.round(limit)}%)` : ''}.`
+                  : 'Charging finished.',
               url: '/charging',
               tag: 'vroom-charge-finished',
             },
@@ -355,8 +353,8 @@ export class NotificationEngine {
               title: 'Charging interrupted',
               body:
                 soc !== null && limit !== null
-                  ? `Stopped at ${Math.round(soc)}% before reaching the ${Math.round(limit)}% limit.`
-                  : 'Charging stopped before reaching the charge limit.',
+                  ? `Stopped at ${Math.round(soc)}%. Limit is ${Math.round(limit)}%.`
+                  : 'Charging stopped before the limit.',
               url: '/charging',
               tag: 'vroom-charge-finished',
             },
@@ -388,7 +386,7 @@ export class NotificationEngine {
           urgency: tireCheck.hard ? 'high' : 'normal',
           payload: {
             title: tireCheck.hard ? 'Tire pressure alert' : 'Low tire pressure',
-            body: `${names} ${tireCheck.corners.length === 1 ? 'is' : 'are'} below target pressure.`,
+            body: `${names} ${tireCheck.corners.length === 1 ? 'is' : 'are'} below target.`,
             url: '/?sheet=tires',
             tag: 'vroom-tire-low',
           },
@@ -424,8 +422,8 @@ export class NotificationEngine {
             eventKey: `windows_rain:${winSince}`,
             urgency: 'high',
             payload: {
-              title: 'Rain expected with windows open',
-              body: `${forecast.maxProbabilityPercent}% chance of rain soon — open: ${list}.`,
+              title: 'Rain expected, windows open',
+              body: `${forecast.maxProbabilityPercent}% chance of rain soon. Open: ${list}.`,
               url: '/?sheet=security',
               tag: 'vroom-windows-rain',
             },
@@ -449,15 +447,22 @@ export class NotificationEngine {
           lowEpisode = String(now);
           store.setState('low_battery_episode', lowEpisode, now);
         }
+        const socInt = Math.round(soc);
+        const rangeInt = status.rangeKm ? Math.round(status.rangeKm.value) : null;
         candidates.push({
           type: 'low_battery',
           eventKey: `low_battery:${lowEpisode}`,
           urgency: 'normal',
           payload: {
             title: 'Low battery',
-            body: `Battery is at ${Math.round(soc)}%${status.rangeKm ? ` (${Math.round(status.rangeKm.value)} km remaining)` : ''}.`,
+            body: rangeInt !== null ? `Battery at ${socInt}% (${rangeInt} km left).` : `Battery at ${socInt}%.`,
             url: '/',
             tag: 'vroom-low-battery',
+          },
+          i18n: {
+            titleKey: 'push.lowBatteryTitle',
+            bodyKey: rangeInt !== null ? 'push.lowBatteryBodyRange' : 'push.lowBatteryBody',
+            bodyVars: rangeInt !== null ? { soc: socInt, range: rangeInt } : { soc: socInt },
           },
         });
       } else if (
@@ -492,10 +497,8 @@ export class NotificationEngine {
               urgency: isPanic ? 'high' : 'normal',
               isSentryPanic: isPanic,
               payload: {
-                title: isPanic ? 'Sentry alarm triggered' : 'Sentry activity detected',
-                body: nearHome
-                  ? 'Recorded near Home. Tap to inspect the event.'
-                  : 'Tap to view the event time and location.',
+                title: isPanic ? 'Sentry alarm' : 'Sentry activity',
+                body: nearHome ? 'Recorded near home.' : 'Open Vroom to see when and where.',
                 url: `/sentry?event=${ev.id}`,
                 tag: isPanic ? 'vroom-sentry-panic' : 'vroom-sentry-aware',
               },
@@ -533,13 +536,13 @@ export class NotificationEngine {
               urgency: 'normal',
               payload: {
                 title: 'Vehicle alert',
-                body: alertLabel(alert.name),
+                body: alertLabel(alert.name, 'en'),
                 url: '/?sheet=software',
                 tag: `vroom-alert-${alert.id}`,
               },
               i18n: {
                 titleKey: 'push.vehicleAlertTitle',
-                bodyKey: 'push.vehicleAlertTitle',
+                bodyKey: 'alerts.generic',
                 alertName: alert.name,
               },
             });
@@ -586,7 +589,7 @@ export class NotificationEngine {
           { urgency: cand.urgency, ttlSeconds: 3600, topic: cand.payload.tag },
         );
         if (res.sent > 0) {
-          store.recordSent(cand.eventKey, cand.type, now);
+          store.recordSent(cand.eventKey, cand.type, now, res.firstSent?.title, res.firstSent?.body);
           if (cand.isSentryPanic) {
             store.setState('last_sentry_panic_at', String(now), now);
           }
