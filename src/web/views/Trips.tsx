@@ -3,8 +3,9 @@ import {
   matchParkingPlace,
   matchPlace,
   matchSentryPlace,
-  matchTripPlaces,
   placeDisplayName,
+  resolvePlaceLabel,
+  resolveTripPlaceLabels,
 } from '../../shared/places.ts';
 import type { ParkingCause, ParkingSession, SentryEvent, SentryEventKind, Trip } from '../../shared/upstream-types.ts';
 import { apiGet, apiGetTripRoute } from '../api.ts';
@@ -391,11 +392,15 @@ export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
     };
   }, [filteredParking]);
 
-  const placeLabelFor = (lat: number | null, lon: number | null, fallbackName: string | null): string => {
-    const matched = matchPlace(lat, lon, places);
-    if (matched) return placeDisplayName(matched, homeLabel);
-    if (fallbackName) return fallbackName;
-    return t('trips.parkedLocation');
+  const placeLabelFor = (
+    lat: number | null,
+    lon: number | null,
+    locality: string | null | undefined,
+    fallbackName: string | null,
+  ): string => {
+    return (
+      resolvePlaceLabel(matchPlace(lat, lon, places), homeLabel, locality, fallbackName) ?? t('trips.parkedLocation')
+    );
   };
 
   const title =
@@ -548,9 +553,12 @@ export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
               const hasAssisted = typeof trip.assisted_km === 'number' && Number.isFinite(trip.assisted_km);
               const crossBorder = formatCrossBorderLabel(countryIndex.get(trip.id));
 
-              const { start: startPlace, end: endPlace } = matchTripPlaces(trip, places);
-              const startName = startPlace ? placeDisplayName(startPlace, homeLabel) : null;
-              const endName = endPlace ? placeDisplayName(endPlace, homeLabel) : null;
+              const {
+                startPlace,
+                endPlace,
+                startLabel: startName,
+                endLabel: endName,
+              } = resolveTripPlaceLabels(trip, places, homeLabel);
 
               let primaryTitle: string;
               let showDateInTimeRow = false;
@@ -731,7 +739,7 @@ export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
                 typeof session.duration_s === 'number'
                   ? session.duration_s * 1000
                   : durationMs(session.started_at, session.ended_at);
-              const place = placeLabelFor(session.lat, session.lon, session.place_name);
+              const place = placeLabelFor(session.lat, session.lon, session.locality, session.place_name);
               const cause = session.likely_cause ?? 'standby';
 
               return (
@@ -823,7 +831,12 @@ export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
           <div class="stack">
             {filteredSentry.map((ev) => {
               const linkedParking = ev.parking_session_id ? parkingById.get(ev.parking_session_id) : undefined;
-              const place = placeLabelFor(ev.lat, ev.lon, linkedParking?.place_name ?? null);
+              const place = placeLabelFor(
+                ev.lat,
+                ev.lon,
+                ev.locality ?? linkedParking?.locality,
+                linkedParking?.place_name ?? null,
+              );
               const hasCoords = ev.lat !== null && ev.lon !== null;
               const isExpanded = expandedSentryId === ev.id;
               const isHighlighted = highlightedEventId === ev.id;

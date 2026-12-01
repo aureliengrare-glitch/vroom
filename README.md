@@ -52,6 +52,10 @@ Vroom is a private, single-user dashboard for **Tesla vehicles only** (Model 3, 
 
 Vroom is released under the [PolyForm Noncommercial License 1.0.0](LICENSE) (see also the `Required Notice` at the top of that file). This is **source-available**, not [OSI](https://opensource.org/osd) open source: you may use, modify and share it for personal and other noncommercial purposes. **Commercial use** (including resale and paid hosting) requires a separate license from the copyright holder.
 
+### Place name attribution
+
+City and village labels come from [GeoNames](https://www.geonames.org/) (`cities500`), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Lookups run fully offline on your Vroom server against a bundled SQLite gazetteer, so coordinates never leave the server.
+
 ## Requirements
 
 - **Node 24** (native TypeScript execution in dev, built-in `node:sqlite`)
@@ -128,6 +132,7 @@ Copy [`.env.example`](.env.example). Important variables:
 - `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` — optional Web Push keys (leave unset to disable push notifications; generate directly to `.env` with `npm run cli -- vapid-generate .env --subject mailto:you@example.com`).
 - `PUSH_POLL_INTERVAL_MS` — local ingestor poll interval for notification rules (default `60000`).
 - `WEATHER_API_URL` — Open-Meteo endpoint called server-side only when parked with a window open (coordinates rounded to 2 decimals / ~1 km; default `https://api.open-meteo.com/v1/forecast`).
+- `GEONAMES_PATH`: path to the bundled GeoNames `cities500` SQLite gazetteer for offline city/village labels (default `/app/gazetteer/cities500.sqlite`).
 
 Architecture and threat model: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 

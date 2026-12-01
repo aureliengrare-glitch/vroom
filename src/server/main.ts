@@ -6,6 +6,7 @@ import { SetupPairingService } from './auth/setup-pairing.ts';
 import { openAuthDatabase, SqliteAuthStore } from './auth/store.ts';
 import { SimpleWebAuthnService } from './auth/webauthn.ts';
 import { type Config, ConfigError, loadConfig } from './config.ts';
+import { loadGazetteerFromFile } from './geonames/gazetteer.ts';
 import { createLogger } from './logger.ts';
 import { SqlitePlacesStore } from './places/store.ts';
 import { FetchUpstreamClient } from './proxy/upstream.ts';
@@ -39,6 +40,7 @@ function main(): void {
   const pushStore = new SqlitePushStore(db);
   const pushSender = config.vapid ? new NativeWebPushSender(config.vapid) : null;
   const upstream = new FetchUpstreamClient(config.upstreamUrl, config.upstreamTimeoutMs);
+  const gazetteer = loadGazetteerFromFile(config.geonamesPath, logger);
 
   const app = createApp({
     config,
@@ -58,6 +60,7 @@ function main(): void {
     challenges: new MemoryChallengeStore(now),
     webauthn: new SimpleWebAuthnService({ rpId: config.rpId, rpName: config.rpName, origin: config.origin }),
     upstream,
+    gazetteer,
     serveStatic: config.serveStatic,
   });
 

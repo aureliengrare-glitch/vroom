@@ -668,6 +668,7 @@ export const pt: Messages = {
     unpluggedBelowSoc: 'Desligado abaixo do nível de carga (%)',
     always: 'Sempre',
     quietHoursTz: 'Horário silencioso ({tz})',
+    geonamesCredit: 'Nomes de locais de {source} (CC BY 4.0).',
   },
   alerts: {
     TirePressureLow: 'Pressão dos pneus baixa',

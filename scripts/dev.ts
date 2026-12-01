@@ -45,10 +45,16 @@ function shutdown(code: number): void {
 process.on('SIGINT', () => shutdown(0));
 process.on('SIGTERM', () => shutdown(0));
 
+const defaultDevGeonames =
+  !process.env.GEONAMES_PATH && existsSync('data/geonames/cities500.sqlite.gz')
+    ? { GEONAMES_PATH: './data/geonames/cities500.sqlite.gz' }
+    : {};
+
 const serverEnv: NodeJS.ProcessEnv = {
   ORIGIN: process.env.ORIGIN ?? 'http://localhost:5173',
   RP_ID: process.env.RP_ID ?? 'localhost',
   SERVE_STATIC: 'false',
+  ...defaultDevGeonames,
   ...(mock ? { UPSTREAM_URL: `http://127.0.0.1:${mockPort}` } : {}),
 };
 

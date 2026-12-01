@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { haversineM } from '../../shared/charging.ts';
-import { matchPlace, matchSentryPlace, placeDisplayName } from '../../shared/places.ts';
+import { matchPlace, matchSentryPlace, placeDisplayName, resolvePlaceLabel } from '../../shared/places.ts';
 import { parseLatest } from '../../shared/signals.ts';
 import type { LatestResponse, ParkingSession, SentryEvent } from '../../shared/upstream-types.ts';
 import { apiGet } from '../api.ts';
@@ -143,12 +143,15 @@ export function MapView() {
 
   const selectedPlaceName = useMemo(() => {
     if (!selectedSentry) return null;
-    const matched = matchSentryPlace(selectedSentry, places);
-    if (matched) return placeDisplayName(matched, t('common.home'));
-    if (selectedSentry.parking_session_id) {
-      return parkingById.get(selectedSentry.parking_session_id)?.place_name ?? null;
-    }
-    return null;
+    const linkedParking = selectedSentry.parking_session_id
+      ? parkingById.get(selectedSentry.parking_session_id)
+      : undefined;
+    return resolvePlaceLabel(
+      matchSentryPlace(selectedSentry, places),
+      t('common.home'),
+      selectedSentry.locality ?? linkedParking?.locality,
+      linkedParking?.place_name ?? null,
+    );
   }, [selectedSentry, parkingById, places, t]);
 
   const currentPlaceName = useMemo(() => {

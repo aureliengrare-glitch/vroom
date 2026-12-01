@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { type ChargerClass, chargeCost, chargerClassLabel, classifyCharge, hasHome } from '../../shared/charging.ts';
-import { matchChargePlace, placeDisplayName } from '../../shared/places.ts';
+import { matchChargePlace, placeDisplayName, resolveChargeLocationBadge } from '../../shared/places.ts';
 import type { Charge } from '../../shared/upstream-types.ts';
 import { apiGet } from '../api.ts';
 import { HapticButton } from '../components/Haptic.tsx';
@@ -261,9 +261,8 @@ export function ChargesView() {
             {filtered.map(({ charge: ch, cls, override, cost, matchedPlace }) => {
               const dur = durationMs(ch.started_at, ch.ended_at);
               const electrical = electricalDetail(ch);
-              const placeName = matchedPlace ? placeDisplayName(matchedPlace, homeLabel) : null;
               const classText = cls ? chargerClassLabel(cls) : null;
-              const showPlaceBadge = Boolean(matchedPlace && placeName && !(cls === 'home' && placeName === classText));
+              const locationBadge = resolveChargeLocationBadge(matchedPlace, homeLabel, ch.locality, cls, classText);
 
               return (
                 <article key={ch.id} class="card list-card">
@@ -278,14 +277,15 @@ export function ChargesView() {
                       <span class="list-card__primary num">{formatNumber(ch.energy_added_kwh, 'kWh', 1)}</span>
                       <div class="list-card__badges">
                         {cls && <Badge tone={classTone(cls)}>{classText}</Badge>}
-                        {showPlaceBadge && matchedPlace && placeName && (
+                        {locationBadge?.kind === 'place' && (
                           <Badge tone="accent">
                             <span class="place-badge-inline">
-                              <PlaceIcon icon={matchedPlace.icon} size={12} />
-                              <span>{placeName}</span>
+                              <PlaceIcon icon={locationBadge.place.icon} size={12} />
+                              <span>{locationBadge.label}</span>
                             </span>
                           </Badge>
                         )}
+                        {locationBadge?.kind === 'locality' && <Badge tone="neutral">{locationBadge.label}</Badge>}
                         {ch.status === 'open' && <Badge tone="ok">{t('charging.inProgress')}</Badge>}
                       </div>
                     </div>

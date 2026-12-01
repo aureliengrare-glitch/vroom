@@ -667,6 +667,7 @@ export const de: Messages = {
     unpluggedBelowSoc: 'Nicht angeschlossen unter SoC (%)',
     always: 'Immer',
     quietHoursTz: 'Ruhezeiten ({tz})',
+    geonamesCredit: 'Ortsnamen von {source} (CC BY 4.0).',
   },
   alerts: {
     TirePressureLow: 'Niedriger Reifendruck',

@@ -11,6 +11,7 @@ import type { SetupPairingService } from './auth/setup-pairing.ts';
 import type { AuthStore } from './auth/store.ts';
 import type { WebAuthnService } from './auth/webauthn.ts';
 import type { Config } from './config.ts';
+import type { Gazetteer } from './geonames/gazetteer.ts';
 import { clientIp } from './http/client-ip.ts';
 import { requireJsonMutationFromOrigin, requireJsonPostFromOrigin } from './http/csrf.ts';
 import type { AppEnv } from './http/env.ts';
@@ -48,6 +49,8 @@ export interface AppDeps {
   challenges: ChallengeStore;
   webauthn: WebAuthnService;
   upstream: UpstreamClient;
+  /** Offline GeoNames gazetteer for locality enrichment; optional (empty when omitted). */
+  gazetteer?: Gazetteer;
   /** Serve the built frontend. False in dev (Vite serves it) and in most tests. */
   serveStatic: boolean;
   /** Optional clock override for tests. */
@@ -119,7 +122,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
       languagePref: () => deps.settings.get().language,
     }),
   );
-  app.route('/api', proxyRoutes(deps.upstream));
+  app.route('/api', proxyRoutes(deps.upstream, deps.gazetteer));
 
   if (deps.serveStatic) mountStatic(app, config.staticDir);
 

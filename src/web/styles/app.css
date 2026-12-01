@@ -2986,6 +2986,16 @@ body {
   color: var(--muted);
 }
 
+.app-version__credit {
+  margin-top: 4px;
+}
+
+.app-version__link {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 /* Respect prefers-reduced-motion: disable all non-essential motion */
 @media (prefers-reduced-motion: reduce) {
   .battery-bar__fill,

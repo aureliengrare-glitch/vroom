@@ -41,6 +41,8 @@ export interface Config {
   timeZone: string;
   /** Directory for the dashboard's own auth database (auth.sqlite). */
   dataDir: string;
+  /** Path to the offline GeoNames cities500 SQLite gazetteer (or .sqlite.gz). */
+  geonamesPath: string;
   /** Directory with the built frontend (vite build output). */
   staticDir: string;
   /** Serve staticDir. scripts/dev.ts sets false because Vite serves the frontend in dev. */
@@ -210,6 +212,7 @@ export function loadConfig(env: Env = process.env): Config {
     locale,
     timeZone,
     dataDir: str(env, 'DATA_DIR', './data'),
+    geonamesPath: str(env, 'GEONAMES_PATH', '/app/gazetteer/cities500.sqlite'),
     staticDir: str(env, 'STATIC_DIR', './dist/web'),
     serveStatic: bool(env, 'SERVE_STATIC', true),
     cookieSecure,
