@@ -19,6 +19,7 @@ const MAX_RESPONSE_BYTES = 5 * 1024 * 1024; // 5 MB
  */
 export interface UpstreamClient {
   get(endpoint: UpstreamEndpoint, query: UpstreamQuery): Promise<UpstreamResult>;
+  getTripRoute(tripId: number): Promise<UpstreamResult>;
 }
 
 export class FetchUpstreamClient implements UpstreamClient {
@@ -39,8 +40,17 @@ export class FetchUpstreamClient implements UpstreamClient {
     if (query.signal !== undefined) params.set('signal', query.signal);
 
     const qs = params.toString();
-    const url = `${this.#baseUrl}/${endpoint}${qs ? `?${qs}` : ''}`;
+    return this.#fetchUrl(`${this.#baseUrl}/${endpoint}${qs ? `?${qs}` : ''}`);
+  }
 
+  async getTripRoute(tripId: number): Promise<UpstreamResult> {
+    if (!Number.isSafeInteger(tripId) || tripId <= 0) {
+      throw new UpstreamError('Invalid trip id');
+    }
+    return this.#fetchUrl(`${this.#baseUrl}/trips/${tripId}/route`);
+  }
+
+  async #fetchUrl(url: string): Promise<UpstreamResult> {
     let res: Response;
     try {
       res = await fetch(url, {

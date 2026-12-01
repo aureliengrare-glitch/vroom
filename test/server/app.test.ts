@@ -147,6 +147,9 @@ describe('app', () => {
         async get() {
           throw new UpstreamError('connection refused');
         },
+        async getTripRoute() {
+          throw new UpstreamError('connection refused');
+        },
       },
     });
     const tsid = createAuthenticatedSession(deps);
@@ -155,6 +158,124 @@ describe('app', () => {
     expect(res.status).toBe(502);
     expect(res.headers.get('cache-control')).toBe('no-store');
     expect(await res.json()).toEqual({ error: 'upstream_unavailable' });
+  });
+
+  it('GET /api/trips/:id/route enforces session, id validation, no query params, and error mapping', async () => {
+    const routeBody = {
+      trip_id: 42,
+      points: [
+        [-3.71, 40.415, 1736874300],
+        [-3.69, 40.425, 1736874360],
+      ],
+    };
+    const upstream = fakeUpstream(routeBody);
+    const { app, deps } = buildTestApp({ upstream });
+
+    // Unauthenticated -> 401
+    const unauth = await app.request('/api/trips/42/route');
+    expect(unauth.status).toBe(401);
+    expect(unauth.headers.get('cache-control')).toBe('no-store');
+    expect(upstream.calls).toHaveLength(0);
+
+    const tsid = createAuthenticatedSession(deps);
+    const headers = { Cookie: `tsid=${tsid}` };
+
+    // Bad ids and extra params -> 400, upstream untouched
+    for (const badPath of [
+      '/api/trips/0/route',
+      '/api/trips/-1/route',
+      '/api/trips/abc/route',
+      '/api/trips/1.5/route',
+      '/api/trips/01/route',
+      '/api/trips/9007199254740992/route',
+      '/api/trips/42/route?vin=5YJ3E1EA7KF000001',
+      '/api/trips/42/route?foo=bar',
+    ]) {
+      const bad = await app.request(badPath, { headers });
+      expect(bad.status, badPath).toBe(400);
+      expect(bad.headers.get('cache-control'), badPath).toBe('no-store');
+    }
+    expect(upstream.calls).toHaveLength(0);
+
+    // Non-GET -> 405
+    const post = await app.request('/api/trips/42/route', { method: 'POST', headers, body: '{}' });
+    expect(post.status).toBe(405);
+    expect(upstream.calls).toHaveLength(0);
+
+    // Valid GET -> 200 passthrough, no VIN forwarded or returned
+    const ok = await app.request('/api/trips/42/route', { headers });
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get('cache-control')).toBe('no-store');
+    const json = (await ok.json()) as Record<string, unknown>;
+    expect(json).toEqual(routeBody);
+    expect('vin' in json).toBe(false);
+    expect(upstream.calls).toEqual([['tripRoute', 42]]);
+
+    // Upstream 404 passthrough
+    const missing = fakeUpstream({ error: 'not_found' }, 404);
+    const app404 = buildTestApp({ upstream: missing });
+    const tsid404 = createAuthenticatedSession(app404.deps);
+    const res404 = await app404.app.request('/api/trips/999/route', { headers: { Cookie: `tsid=${tsid404}` } });
+    expect(res404.status).toBe(404);
+    expect(await res404.json()).toEqual({ error: 'not_found' });
+
+    // Upstream failure -> 502
+    const app502 = buildTestApp({
+      upstream: {
+        async get() {
+          throw new UpstreamError('down');
+        },
+        async getTripRoute() {
+          throw new UpstreamError('down');
+        },
+      },
+    });
+    const tsid502 = createAuthenticatedSession(app502.deps);
+    const res502 = await app502.app.request('/api/trips/42/route', { headers: { Cookie: `tsid=${tsid502}` } });
+    expect(res502.status).toBe(502);
+    expect(await res502.json()).toEqual({ error: 'upstream_unavailable' });
+  });
+
+  it('GET /api/usage rejects query params, forwards cleanly without VIN, and maps errors', async () => {
+    const usageBody = {
+      month: '2026-12',
+      streaming_signals: 80000,
+      commands: 12,
+      data_requests: 8,
+      wakes: 2,
+      as_of: '2026-12-01T12:00:00.000Z',
+    };
+    const upstream = fakeUpstream(usageBody);
+    const { app, deps } = buildTestApp({ upstream });
+    const tsid = createAuthenticatedSession(deps);
+    const headers = { Cookie: `tsid=${tsid}` };
+
+    expect((await app.request('/api/usage?vin=5YJ3E1EA7KF000001', { headers })).status).toBe(400);
+    expect((await app.request('/api/usage?foo=bar', { headers })).status).toBe(400);
+    expect(upstream.calls).toHaveLength(0);
+
+    const ok = await app.request('/api/usage', { headers });
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get('cache-control')).toBe('no-store');
+    const json = (await ok.json()) as Record<string, unknown>;
+    expect(json).toEqual(usageBody);
+    expect('vin' in json).toBe(false);
+    expect(upstream.calls).toEqual([['usage', {}]]);
+
+    const app502 = buildTestApp({
+      upstream: {
+        async get() {
+          throw new UpstreamError('timeout');
+        },
+        async getTripRoute() {
+          throw new UpstreamError('timeout');
+        },
+      },
+    });
+    const tsid502 = createAuthenticatedSession(app502.deps);
+    const res502 = await app502.app.request('/api/usage', { headers: { Cookie: `tsid=${tsid502}` } });
+    expect(res502.status).toBe(502);
+    expect(await res502.json()).toEqual({ error: 'upstream_unavailable' });
   });
 });
 
