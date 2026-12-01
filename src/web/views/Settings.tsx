@@ -9,16 +9,9 @@ import {
   type PushStatusResponse,
   TIME_HHMM_PATTERN,
 } from '../../shared/notifications.ts';
-import {
-  computePlaceSuggestions,
-  findHomePlace,
-  MAX_PLACES,
-  type Place,
-  placeDisplayName,
-} from '../../shared/places.ts';
+import { findHomePlace, MAX_PLACES, type Place, placeDisplayName } from '../../shared/places.ts';
 import { CURRENCY_PATTERN, DEFAULT_TIRE_LOW_PRESSURE_BAR, type SettingsPatch } from '../../shared/settings.ts';
 import { parseLatest } from '../../shared/signals.ts';
-import type { Charge, ParkingSession, Trip } from '../../shared/upstream-types.ts';
 import { ApiError, apiGet, apiGetPushStatus, apiSendTestPush } from '../api.ts';
 import { formatAuthError, logout, registerPasskey } from '../auth.ts';
 import { HapticButton } from '../components/Haptic.tsx';
@@ -85,7 +78,7 @@ function pushStatusBadge(
 
 export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus; onLogout: () => void }) {
   const { t, setPref } = useI18n();
-  const { settings, places, dismissedSuggestions, loaded, saveSettings, dismissSuggestion } = useSettings();
+  const { settings, places, loaded, saveSettings } = useSettings();
   const notificationsRef = useRef<HTMLDivElement | null>(null);
   const placesRef = useRef<HTMLDivElement | null>(null);
 
@@ -105,11 +98,6 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
   }>({ open: false, mode: 'create', place: null, coords: null });
   const [placeFeedback, setPlaceFeedback] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
   const [locatingHome, setLocatingHome] = useState(false);
-  const [suggestionSources, setSuggestionSources] = useState<{
-    trips: Trip[];
-    parking: ParkingSession[];
-    charges: Charge[];
-  }>({ trips: [], parking: [], charges: [] });
 
   // Notification preference inputs
   const [notifTypes, setNotifTypes] = useState<Record<NotificationType, boolean>>({
@@ -165,27 +153,6 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
     void refreshPushState(ctrl.signal);
     return () => ctrl.abort();
   }, [refreshPushState]);
-
-  useEffect(() => {
-    const ctrl = new AbortController();
-    Promise.all([
-      apiGet('trips', { limit: 200 }, ctrl.signal).catch(() => ({ vin: '', trips: [] })),
-      apiGet('parking', { limit: 200 }, ctrl.signal).catch(() => ({ vin: '', sessions: [] })),
-      apiGet('charges', { limit: 200 }, ctrl.signal).catch(() => ({ vin: '', charges: [] })),
-    ])
-      .then(([tripsRes, parkingRes, chargesRes]) => {
-        if (ctrl.signal.aborted) return;
-        setSuggestionSources({
-          trips: tripsRes.trips,
-          parking: parkingRes.sessions,
-          charges: chargesRes.charges,
-        });
-      })
-      .catch(() => {
-        // Non-fatal: suggestions are optional.
-      });
-    return () => ctrl.abort();
-  }, []);
 
   useEffect(() => {
     if (typeof location === 'undefined') return;
@@ -282,18 +249,6 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
   };
 
   const homePlace = useMemo(() => findHomePlace(places), [places]);
-  const placeSuggestions = useMemo(
-    () =>
-      computePlaceSuggestions({
-        trips: suggestionSources.trips,
-        parking: suggestionSources.parking,
-        charges: suggestionSources.charges,
-        places,
-        dismissedKeys: dismissedSuggestions,
-      }),
-    [suggestionSources, places, dismissedSuggestions],
-  );
-  const topPlaceSuggestion = placeSuggestions[0] ?? null;
 
   const handleUseCarForHome = async () => {
     setLocatingHome(true);
@@ -654,36 +609,6 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
                       </HapticButton>
                     );
                   })}
-                </div>
-              )}
-
-              {topPlaceSuggestion && (
-                <div class="place-suggestion place-suggestion--inset">
-                  <div class="place-suggestion__copy">
-                    <span class="place-suggestion__title">{t('places.suggestionPrompt')}</span>
-                    <span class="place-suggestion__meta num">
-                      {t('places.suggestionVisits', { count: topPlaceSuggestion.visitCount })}
-                    </span>
-                  </div>
-                  <div class="place-suggestion__actions">
-                    <HapticButton
-                      class="btn btn--primary"
-                      onClick={() => {
-                        setPlaceFeedback(null);
-                        setPlaceSheet({
-                          open: true,
-                          mode: 'create',
-                          place: null,
-                          coords: { lat: topPlaceSuggestion.lat, lon: topPlaceSuggestion.lon },
-                        });
-                      }}
-                    >
-                      {t('places.namePlace')}
-                    </HapticButton>
-                    <HapticButton class="btn btn--ghost" onClick={() => void dismissSuggestion(topPlaceSuggestion.key)}>
-                      {t('places.dismiss')}
-                    </HapticButton>
-                  </div>
                 </div>
               )}
 

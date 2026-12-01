@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
-  computePlaceSuggestions,
   matchParkingPlace,
   matchPlace,
   matchSentryPlace,
@@ -292,7 +291,7 @@ async function fetchActivityBundle(signal: AbortSignal): Promise<ActivityBundle>
 
 export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
   const t = useT();
-  const { settings, places, dismissedSuggestions, dismissSuggestion } = useSettings();
+  const { settings, places } = useSettings();
   const search = useLocationSearch();
   const { data, error, loading, refresh } = usePolling(fetchActivityBundle, 0);
 
@@ -336,18 +335,6 @@ export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
   const sentryEvents = data?.sentry ?? [];
   const showAssisted = useMemo(() => hasAnyAssistedDriving(trips), [trips]);
   const homeLabel = t('common.home');
-
-  const suggestions = useMemo(
-    () =>
-      computePlaceSuggestions({
-        trips,
-        parking,
-        places,
-        dismissedKeys: dismissedSuggestions,
-      }),
-    [trips, parking, places, dismissedSuggestions],
-  );
-  const topSuggestion = suggestions[0] ?? null;
 
   const filters = useMemo(
     () => (segment === 'drives' ? parseTripFilters(search) : DEFAULT_TRIP_FILTERS),
@@ -516,28 +503,6 @@ export function TripsView({ route = ROUTES.trips }: { route?: RoutePath }) {
                 {t('common.any')}
               </HapticButton>
             </div>
-          )}
-
-          {segment === 'drives' && data && topSuggestion && (
-            <section class="place-suggestion" aria-label={t('places.title')}>
-              <div class="place-suggestion__copy">
-                <span class="place-suggestion__title">{t('places.suggestionPrompt')}</span>
-                <span class="place-suggestion__meta num">
-                  {t('places.suggestionVisits', { count: topSuggestion.visitCount })}
-                </span>
-              </div>
-              <div class="place-suggestion__actions">
-                <HapticButton
-                  class="btn btn--primary"
-                  onClick={() => setPlaceFormCoords({ lat: topSuggestion.lat, lon: topSuggestion.lon })}
-                >
-                  {t('places.namePlace')}
-                </HapticButton>
-                <HapticButton class="btn btn--ghost" onClick={() => void dismissSuggestion(topSuggestion.key)}>
-                  {t('places.dismiss')}
-                </HapticButton>
-              </div>
-            </section>
           )}
         </div>
 

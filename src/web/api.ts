@@ -211,7 +211,7 @@ export interface PlaceDeleteResponse {
   settings: AppSettings;
 }
 
-/** List named places and dismissed suggestion keys. */
+/** List named places. */
 export async function apiListPlaces(signal?: AbortSignal): Promise<PlacesListResponse> {
   const res = await fetch(PLACES_ROUTES.list, {
     credentials: 'same-origin',
@@ -271,20 +271,4 @@ export async function apiDeletePlace(id: number, body: DeletePlaceRequest = {}):
     throw new ApiError(res.status, `DELETE ${url} -> ${res.status}`, err.reason, err.code);
   }
   return (await res.json()) as PlaceDeleteResponse;
-}
-
-/** Persist dismissal of a suggested frequent place cluster key. */
-export async function apiDismissPlaceSuggestion(key: string): Promise<{ dismissedSuggestions: string[] }> {
-  const res = await fetch(PLACES_ROUTES.dismissSuggestion, {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({ key }),
-  });
-  if (res.status === 401) handleUnauthorized();
-  if (!res.ok) {
-    const err = await readErrorBody(res);
-    throw new ApiError(res.status, `POST ${PLACES_ROUTES.dismissSuggestion} -> ${res.status}`, err.reason, err.code);
-  }
-  return (await res.json()) as { dismissedSuggestions: string[] };
 }

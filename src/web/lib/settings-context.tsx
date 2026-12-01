@@ -12,7 +12,6 @@ import {
 import {
   apiCreatePlace,
   apiDeletePlace,
-  apiDismissPlaceSuggestion,
   apiGetSettings,
   apiSaveChargeCost,
   apiSaveSettings,
@@ -26,7 +25,6 @@ export interface SettingsContextValue {
   settings: AppSettings;
   chargeCosts: ChargeCostOverride[];
   places: Place[];
-  dismissedSuggestions: string[];
   loaded: boolean;
   error: string | null;
   reload: () => Promise<void>;
@@ -35,14 +33,12 @@ export interface SettingsContextValue {
   createPlace: (req: CreatePlaceRequest) => Promise<Place>;
   updatePlace: (id: number, patch: UpdatePlaceRequest) => Promise<Place>;
   deletePlace: (id: number, confirm?: boolean) => Promise<void>;
-  dismissSuggestion: (key: string) => Promise<void>;
 }
 
 const SettingsContext = createContext<SettingsContextValue>({
   settings: DEFAULT_SETTINGS,
   chargeCosts: [],
   places: [],
-  dismissedSuggestions: [],
   loaded: false,
   error: null,
   reload: async () => {},
@@ -50,7 +46,6 @@ const SettingsContext = createContext<SettingsContextValue>({
     settings: DEFAULT_SETTINGS,
     chargeCosts: [],
     places: [],
-    dismissedSuggestions: [],
   }),
   saveChargeCost: async () => {},
   createPlace: async () => {
@@ -60,7 +55,6 @@ const SettingsContext = createContext<SettingsContextValue>({
     throw new Error('SettingsProvider not mounted');
   },
   deletePlace: async () => {},
-  dismissSuggestion: async () => {},
 });
 
 export function SettingsProvider({ authenticated, children }: { authenticated: boolean; children: ComponentChildren }) {
@@ -68,7 +62,6 @@ export function SettingsProvider({ authenticated, children }: { authenticated: b
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [chargeCosts, setChargeCosts] = useState<ChargeCostOverride[]>([]);
   const [places, setPlaces] = useState<Place[]>([]);
-  const [dismissedSuggestions, setDismissedSuggestions] = useState<string[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -77,7 +70,6 @@ export function SettingsProvider({ authenticated, children }: { authenticated: b
       setSettings(res.settings);
       setChargeCosts(res.chargeCosts);
       setPlaces(res.places ?? []);
-      setDismissedSuggestions(res.dismissedSuggestions ?? []);
       setHapticsEnabled(res.settings.haptics);
       setPref(res.settings.language);
       setLoaded(true);
@@ -101,7 +93,6 @@ export function SettingsProvider({ authenticated, children }: { authenticated: b
       setSettings(DEFAULT_SETTINGS);
       setChargeCosts([]);
       setPlaces([]);
-      setDismissedSuggestions([]);
       setLoaded(false);
       setHapticsEnabled(DEFAULT_SETTINGS.haptics);
       return;
@@ -160,22 +151,11 @@ export function SettingsProvider({ authenticated, children }: { authenticated: b
     setSettings(res.settings);
   }, []);
 
-  const dismissSuggestion = useCallback(async (key: string): Promise<void> => {
-    setDismissedSuggestions((prev) => (prev.includes(key) ? prev : [...prev, key]));
-    try {
-      const res = await apiDismissPlaceSuggestion(key);
-      setDismissedSuggestions(res.dismissedSuggestions);
-    } catch {
-      // Keep optimistic dismissal in session if server call fails transiently.
-    }
-  }, []);
-
   const value = useMemo<SettingsContextValue>(
     () => ({
       settings,
       chargeCosts,
       places,
-      dismissedSuggestions,
       loaded,
       error,
       reload,
@@ -184,13 +164,11 @@ export function SettingsProvider({ authenticated, children }: { authenticated: b
       createPlace,
       updatePlace,
       deletePlace,
-      dismissSuggestion,
     }),
     [
       settings,
       chargeCosts,
       places,
-      dismissedSuggestions,
       loaded,
       error,
       reload,
@@ -199,7 +177,6 @@ export function SettingsProvider({ authenticated, children }: { authenticated: b
       createPlace,
       updatePlace,
       deletePlace,
-      dismissSuggestion,
     ],
   );
 
