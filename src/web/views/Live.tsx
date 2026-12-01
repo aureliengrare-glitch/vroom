@@ -980,8 +980,7 @@ export function LiveView({ appName }: { appName: string }) {
                           {aud && <Badge tone={aud.tone}>{aud.label}</Badge>}
                         </div>
                         <div class="alert-row__meta">
-                          <span class="kv-row__v--mono">{a.name}</span>
-                          <span>· {t('car.started', { when: formatDateTime(a.started_at) })}</span>
+                          <span>{t('car.started', { when: formatDateTime(a.started_at) })}</span>
                         </div>
                       </div>
                     );

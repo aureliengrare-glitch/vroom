@@ -15,6 +15,7 @@
     "../shared",
     "../../test/web/charts.test.ts",
     "../../test/web/haptics.test.ts",
+    "../../test/web/push.test.ts",
     "../../test/web/setup-flow.test.ts"
   ]
 }

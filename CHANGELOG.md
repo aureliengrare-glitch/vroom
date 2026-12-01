@@ -11,6 +11,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Public product site at [usevroom.app](https://usevroom.app).
 
+## [0.7.1] - 2026-12-01
+
+### Fixed
+
+- Vehicle alerts now show plain-language names (such as phone key disconnected, open doors, camera blocked, or limited Autopilot) across all eight languages instead of raw Tesla diagnostic codes, falling back to a clear generic alert when a code is unknown.
+- Low-battery notifications now follow your chosen language instead of always arriving in English.
+- Push notifications on existing devices automatically pick up your app or device language when you open Vroom or change language in Settings.
+
+### Changed
+
+- Simplified and tightened push notification copy across all eight languages.
+
 ## [0.7.0] - 2026-11-30
 
 ### Added
@@ -128,7 +140,8 @@ First public release of Vroom, a self-hosted dashboard for Tesla vehicles only. 
 - Passkey sign-in (Face ID) for a single owner.
 - An installable app you host yourself.
 
-[Unreleased]: https://github.com/iamaurelien/vroom/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/iamaurelien/vroom/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/iamaurelien/vroom/releases/tag/v0.7.1
 [0.7.0]: https://github.com/iamaurelien/vroom/releases/tag/v0.7.0
 [0.6.0]: https://github.com/iamaurelien/vroom/releases/tag/v0.6.0
 [0.5.1]: https://github.com/iamaurelien/vroom/releases/tag/v0.5.1

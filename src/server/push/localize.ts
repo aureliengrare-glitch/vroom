@@ -48,7 +48,7 @@ export function localizePushPayload(base: PushPayload, i18n: PushI18n | undefine
   }
   return {
     title: t(i18n.titleKey, i18n.titleVars, locale),
-    body: i18n.alertName ? alertLabel(i18n.alertName, locale) : t(i18n.bodyKey, bodyVars, locale),
+    body: i18n.alertName !== undefined ? alertLabel(i18n.alertName, locale) : t(i18n.bodyKey, bodyVars, locale),
     url: base.url,
     tag: base.tag,
   };

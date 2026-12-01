@@ -3,6 +3,7 @@
  * Subscribing MUST be invoked from a direct user gesture (HapticButton click).
  */
 
+import type { LocaleId } from '../../shared/i18n/locales.ts';
 import { getActiveLocale, t } from '../../shared/i18n/runtime.ts';
 import { apiDeletePushSubscription, apiSubscribePush } from '../api.ts';
 
@@ -87,5 +88,25 @@ export async function unsubscribeThisDevice(): Promise<void> {
     const endpoint = sub.endpoint;
     await sub.unsubscribe().catch(() => {});
     await apiDeletePushSubscription({ endpoint });
+  }
+}
+
+/**
+ * Silently updates the server-side locale for an existing push subscription on this device.
+ * Never requests notification permission and never creates a new subscription if none exists.
+ */
+export async function refreshPushSubscriptionLocale(locale: LocaleId = getActiveLocale()): Promise<boolean> {
+  try {
+    const sub = await getCurrentPushSubscription();
+    if (!sub) return false;
+    const json = sub.toJSON();
+    const endpoint = sub.endpoint;
+    const p256dh = json.keys?.p256dh;
+    const auth = json.keys?.auth;
+    if (!endpoint || !p256dh || !auth) return false;
+    await apiSubscribePush({ endpoint, keys: { p256dh, auth }, locale });
+    return true;
+  } catch {
+    return false;
   }
 }

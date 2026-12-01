@@ -169,6 +169,11 @@ export const MIGRATIONS: readonly string[] = [
   `
   ALTER TABLE push_subscriptions ADD COLUMN locale TEXT;
   `,
+  // Schema v7 (0.7.1): rendered notification title and body for audit/inspection.
+  `
+  ALTER TABLE notification_log ADD COLUMN title TEXT;
+  ALTER TABLE notification_log ADD COLUMN body TEXT;
+  `,
 ];
 
 export function openAuthDatabase(dataDir: string): DatabaseSync {

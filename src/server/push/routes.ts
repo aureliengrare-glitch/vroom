@@ -30,16 +30,25 @@ function isRecord(body: unknown): body is Record<string, unknown> {
 
 export type PushPayloadOrFactory = PushPayload | ((sub: StoredPushSubscription) => PushPayload);
 
+export interface PushDeliveryResult {
+  sent: number;
+  failed: number;
+  removed: number;
+  /** Rendered title and body of the first successfully delivered payload, if any. */
+  firstSent: { title: string; body: string } | null;
+}
+
 /** Deliver a payload to the given subscriptions, deleting any that return 404/410. */
 export async function deliverPushToSubscriptions(
   subs: readonly StoredPushSubscription[],
   payload: PushPayloadOrFactory,
   deps: { sender: WebPushSender; store: PushStore; logger: Logger; now: () => number },
   options?: { urgency?: 'very-low' | 'low' | 'normal' | 'high'; ttlSeconds?: number; topic?: string },
-): Promise<{ sent: number; failed: number; removed: number }> {
+): Promise<PushDeliveryResult> {
   let sent = 0;
   let failed = 0;
   let removed = 0;
+  let firstSent: { title: string; body: string } | null = null;
   const current = deps.now();
 
   for (const sub of subs) {
@@ -51,6 +60,9 @@ export async function deliverPushToSubscriptions(
       });
       if (res.ok) {
         sent += 1;
+        if (firstSent === null) {
+          firstSent = { title: body.title, body: body.body };
+        }
         deps.store.touchSubscription(sub.id, current);
       } else if (res.gone) {
         deps.store.deleteSubscriptionById(sub.id);
@@ -68,7 +80,7 @@ export async function deliverPushToSubscriptions(
       });
     }
   }
-  return { sent, failed, removed };
+  return { sent, failed, removed, firstSent };
 }
 
 /**
@@ -177,7 +189,9 @@ export function pushRoutes(deps: PushRoutesDeps): Hono<AppEnv> {
     );
     const response: PushTestResponse = {
       ok: result.sent > 0,
-      ...result,
+      sent: result.sent,
+      failed: result.failed,
+      removed: result.removed,
     };
     return c.json(response);
   });

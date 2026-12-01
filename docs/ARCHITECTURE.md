@@ -17,6 +17,12 @@ Single-user, a single Tesla. A local ingestor (the companion stack in `telemetry
 
 Non-goals: multiple users, commands to the car, offline telemetry caching.
 
+### v0.7.1 additions
+
+- **Friendly vehicle alert names (`src/shared/alerts.ts`)**: maps full Tesla ECU-prefixed names and suffixes across all 8 locales, strips ECU prefixes before lookup, only humanizes clean unknown names in English, and falls back to a localized generic alert so raw ECU codes never appear in the Alerts UI or push notifications.
+- **Push localization & copy**: `low_battery` is localized through `PushI18n`; `refreshPushSubscriptionLocale()` silently refreshes an existing device subscription's locale after settings load and on language changes without re-prompting for permission; all `push.*` strings across 8 locales were tightened.
+- **Auth DB schema v7**: additive nullable `title` and `body` columns on `notification_log` recording the rendered copy of the first successfully delivered payload per sent notification.
+
 ### v0.7.0 additions
 
 - **Touch-interactive Stats charts (`src/web/lib/chart-scrub.ts`, `src/web/components/Charts.tsx`)**: all four hand-written SVG/HTML chart components (`LineChart`, `BarChart`, `ChargingShareBar`, `ParkingDrainCauseBar`) support touch/pointer scrubbing and keyboard inspection with zero third-party charting libraries. Interactive surfaces set `touch-action: pan-y` and lock horizontal scrubbing only after an 8 px axis-disambiguated movement threshold (or brief hold), preserving native vertical iOS Safari scrolling and pull-to-refresh.

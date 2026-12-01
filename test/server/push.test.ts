@@ -326,6 +326,46 @@ describe('Auth DB additive migration v4 (v0.3.1) -> v5 (v0.4.0)', () => {
     const pushStore = new SqlitePushStore(db);
     expect(pushStore.listSubscriptions()).toEqual([]);
   });
+
+  it('upgrades a v6 auth DB to v7 idempotently and stores nullable title/body in notification_log', () => {
+    const db = new DatabaseSync(':memory:');
+    db.exec('PRAGMA foreign_keys = ON');
+    // Apply v1..v6 (v0.7.0 schema)
+    for (let i = 0; i < 6; i++) {
+      db.exec(MIGRATIONS[i] as string);
+      db.exec(`PRAGMA user_version = ${i + 1}`);
+    }
+    db.prepare('INSERT INTO notification_log (event_key, type, sent_at) VALUES (?, ?, ?)').run(
+      'legacy:1',
+      'low_battery',
+      1_000,
+    );
+
+    migrate(db);
+    migrate(db); // idempotent
+    const version = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
+    expect(version).toBe(MIGRATIONS.length);
+
+    const pushStore = new SqlitePushStore(db);
+    expect(pushStore.hasEventKey('legacy:1')).toBe(true);
+    pushStore.recordSent('v7:with-copy', 'vehicle_alert', 2_000, 'Alerte voiture', 'Clé téléphone déconnectée');
+    pushStore.recordSent('v7:no-copy', 'low_battery', 3_000);
+
+    const rows = db
+      .prepare('SELECT event_key, type, sent_at, title, body FROM notification_log ORDER BY sent_at ASC')
+      .all() as { event_key: string; type: string; sent_at: number; title: string | null; body: string | null }[];
+    expect(rows).toEqual([
+      { event_key: 'legacy:1', type: 'low_battery', sent_at: 1_000, title: null, body: null },
+      {
+        event_key: 'v7:with-copy',
+        type: 'vehicle_alert',
+        sent_at: 2_000,
+        title: 'Alerte voiture',
+        body: 'Clé téléphone déconnectée',
+      },
+      { event_key: 'v7:no-copy', type: 'low_battery', sent_at: 3_000, title: null, body: null },
+    ]);
+  });
 });
 
 describe('Push HTTP routes (auth, CSRF, VAPID absent, 404/410 removal, rate limit)', () => {
@@ -443,6 +483,57 @@ describe('Push HTTP routes (auth, CSRF, VAPID absent, 404/410 removal, rate limi
     const sixth = await app.request('/api/push/test', { method: 'POST', headers: postHeaders(tsid), body: '{}' });
     expect(sixth.status).toBe(429);
   });
+
+  it('upserting an existing subscription updates locale from null or en to fr', async () => {
+    const { app, deps, tsid, sent } = makeAuthedPushApp();
+    const subKeys = makeClientSubKeys();
+
+    // 1. Subscribe without locale (pre-0.6.0 style -> locale=null)
+    const first = await app.request('/api/push/subscription', {
+      method: 'POST',
+      headers: postHeaders(tsid),
+      body: JSON.stringify({ endpoint: SAMPLE_ENDPOINT, keys: { p256dh: subKeys.p256dh, auth: subKeys.auth } }),
+    });
+    expect(first.status).toBe(200);
+    expect(deps.pushStore.listSubscriptions()[0]?.locale).toBeNull();
+
+    // 2. Upsert same endpoint with locale='en'
+    const second = await app.request('/api/push/subscription', {
+      method: 'POST',
+      headers: postHeaders(tsid),
+      body: JSON.stringify({
+        endpoint: SAMPLE_ENDPOINT,
+        keys: { p256dh: subKeys.p256dh, auth: subKeys.auth },
+        locale: 'en',
+      }),
+    });
+    expect(second.status).toBe(200);
+    expect(deps.pushStore.listSubscriptions()).toHaveLength(1);
+    expect(deps.pushStore.listSubscriptions()[0]?.locale).toBe('en');
+
+    // 3. Upsert same endpoint with locale='fr' -> updates in place, and test push uses FR copy
+    const third = await app.request('/api/push/subscription', {
+      method: 'POST',
+      headers: postHeaders(tsid),
+      body: JSON.stringify({
+        endpoint: SAMPLE_ENDPOINT,
+        keys: { p256dh: subKeys.p256dh, auth: subKeys.auth },
+        locale: 'fr',
+      }),
+    });
+    expect(third.status).toBe(200);
+    expect(deps.pushStore.listSubscriptions()).toHaveLength(1);
+    expect(deps.pushStore.listSubscriptions()[0]?.locale).toBe('fr');
+
+    const testRes = await app.request('/api/push/test', {
+      method: 'POST',
+      headers: postHeaders(tsid),
+      body: '{}',
+    });
+    expect(testRes.status).toBe(200);
+    expect(sent[0]?.payload.title).toBe('Vroom');
+    expect(sent[0]?.payload.body).toBe('Les notifications fonctionnent sur cet appareil.');
+  });
 });
 
 describe('Open-Meteo WeatherClient', () => {
@@ -559,6 +650,7 @@ describe('NotificationEngine (all 8 rules, quiet hours, dedupe, rate limit, priv
 
     return {
       clock,
+      db,
       settings,
       pushStore,
       engine,
@@ -811,5 +903,111 @@ describe('NotificationEngine (all 8 rules, quiet hours, dedupe, rate limit, priv
     ctx.setSignals({ Gear: { text: 'ShiftStateP' }, Soc: { num: 15 } });
     expect(await ctx.engine.pollOnce()).toBe(0);
     expect(ctx.delivered).toHaveLength(0);
+  });
+
+  it('localizes low_battery and vehicle_alert in fr and en, and records rendered title/body in notification_log', async () => {
+    const ctx = setupEngine(Date.UTC(2026, 4, 10, 12, 0, 0));
+    const subKeys = makeClientSubKeys();
+    // Refresh the subscription locale to French
+    ctx.pushStore.upsertSubscription({
+      endpoint: SAMPLE_ENDPOINT,
+      p256dh: subKeys.p256dh,
+      auth: subKeys.auth,
+      userAgent: 'iPhone',
+      now: ctx.clock.now(),
+      locale: 'fr',
+    });
+
+    // Seed alert baseline
+    ctx.setSignals({ Gear: { text: 'ShiftStateP' }, Soc: { num: 50 } });
+    ctx.setAlerts([
+      {
+        id: 1,
+        name: 'BaselineAlert',
+        audiences: ['Customer'],
+        started_at: new Date(ctx.clock.now()).toISOString(),
+        ended_at: null,
+        status: 'active',
+      },
+    ]);
+    expect(await ctx.engine.pollOnce()).toBe(0);
+
+    // Trigger low_battery (with range) + phone key vehicle_alert in French
+    ctx.setSignals({
+      Gear: { text: 'ShiftStateP' },
+      Soc: { num: 18 },
+      EstBatteryRange: { num: 52.816 }, // ~85 km (miles -> km)
+    });
+    ctx.setAlerts([
+      {
+        id: 2,
+        name: 'VCSEC_a260_prsntPhoneKeyDisconnected',
+        audiences: ['Customer'],
+        started_at: new Date(ctx.clock.now()).toISOString(),
+        ended_at: null,
+        status: 'active',
+      },
+      {
+        id: 1,
+        name: 'BaselineAlert',
+        audiences: ['Customer'],
+        started_at: new Date(ctx.clock.now()).toISOString(),
+        ended_at: null,
+        status: 'active',
+      },
+    ]);
+
+    expect(await ctx.engine.pollOnce()).toBe(2);
+    const lowFr = ctx.delivered.find((p) => p.tag === 'vroom-low-battery');
+    expect(lowFr?.title).toBe('Batterie faible');
+    expect(lowFr?.body).toBe('Batterie à 18 % (85 km restants).');
+
+    const alertFr = ctx.delivered.find((p) => p.tag === 'vroom-alert-2');
+    expect(alertFr?.title).toBe('Alerte voiture');
+    expect(alertFr?.body).toBe('Clé téléphone déconnectée');
+
+    const logs = ctx.db.prepare('SELECT type, title, body FROM notification_log ORDER BY id ASC').all() as {
+      type: string;
+      title: string | null;
+      body: string | null;
+    }[];
+    expect(logs).toEqual([
+      { type: 'low_battery', title: 'Batterie faible', body: 'Batterie à 18 % (85 km restants).' },
+      { type: 'vehicle_alert', title: 'Alerte voiture', body: 'Clé téléphone déconnectée' },
+    ]);
+
+    // Switch to English and recover battery, then fire low_battery without range + unknown code alert
+    ctx.settings.update({ language: 'en' }, ctx.clock.now());
+    ctx.clock.advance(7 * 3_600_000);
+    ctx.setSignals({ Gear: { text: 'ShiftStateP' }, Soc: { num: 40 } });
+    expect(await ctx.engine.pollOnce()).toBe(0); // clears low_battery_episode
+
+    ctx.setSignals({ Gear: { text: 'ShiftStateP' }, Soc: { num: 15 } });
+    ctx.setAlerts([
+      {
+        id: 3,
+        name: 'XYZ_z999_prsntSomethingWeird',
+        audiences: ['Customer'],
+        started_at: new Date(ctx.clock.now()).toISOString(),
+        ended_at: null,
+        status: 'active',
+      },
+      {
+        id: 2,
+        name: 'VCSEC_a260_prsntPhoneKeyDisconnected',
+        audiences: ['Customer'],
+        started_at: new Date(ctx.clock.now()).toISOString(),
+        ended_at: null,
+        status: 'active',
+      },
+    ]);
+    expect(await ctx.engine.pollOnce()).toBe(2);
+    const lowEn = ctx.delivered.slice(2).find((p) => p.tag === 'vroom-low-battery');
+    expect(lowEn?.title).toBe('Low battery');
+    expect(lowEn?.body).toBe('Battery at 15%.');
+
+    const alertEn = ctx.delivered.slice(2).find((p) => p.tag === 'vroom-alert-3');
+    expect(alertEn?.title).toBe('Vehicle alert');
+    expect(alertEn?.body).toBe('The car reported an alert.');
   });
 });
