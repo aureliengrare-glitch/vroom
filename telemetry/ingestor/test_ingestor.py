@@ -6,13 +6,16 @@ Run from the repository root (needs paho-mqtt, see requirements.txt):
 
 from __future__ import annotations
 
+import io
 import json
 import sqlite3
 import tempfile
 import threading
 import unittest
+import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -1089,6 +1092,320 @@ class IngestorTest(unittest.TestCase):
             self.assertEqual(cleared["value_text"], "", cleared_signal)
             self.assertIsNone(cleared["value_num"], cleared_signal)
             self.assertEqual(cleared["updated_at"], ingestor.iso(t1), cleared_signal)
+
+
+    @staticmethod
+    def get_status(server: ThreadingHTTPServer, path: str) -> tuple[int, dict[str, Any]]:
+        url = f"http://127.0.0.1:{server.server_address[1]}{path}"
+        try:
+            with urllib.request.urlopen(url, timeout=5) as response:
+                return response.status, json.loads(response.read())
+        except urllib.error.HTTPError as err:
+            return err.code, json.loads(err.read())
+
+    def test_trip_route_live_append_validation_and_idempotency(self) -> None:
+        t0 = TS
+        self.store_at("Gear", "ShiftStateD", t0)
+        trip_id = int(self.trip()["id"])
+
+        # Valid points + consecutive duplicate + invalid/null/0,0/out-of-range samples
+        self.store_at("Location", {"latitude": 40.4150, "longitude": -3.7100}, t0 + timedelta(seconds=10))
+        self.store_at("Location", {"latitude": 40.4150, "longitude": -3.7100}, t0 + timedelta(seconds=20))  # dup coord
+        self.store_at("Location", {"latitude": 40.4150, "longitude": -3.7100}, t0 + timedelta(seconds=10))  # dup ts
+        self.store_at("Location", INVALID, t0 + timedelta(seconds=25))
+        self.store_at("Location", None, t0 + timedelta(seconds=26))
+        self.store_at("Location", {"latitude": 0.0, "longitude": 0.0}, t0 + timedelta(seconds=27))
+        self.store_at("Location", {"latitude": 95.0, "longitude": -3.70}, t0 + timedelta(seconds=28))
+        self.store_at("Location", {"latitude": 40.42, "longitude": 181.0}, t0 + timedelta(seconds=29))
+        self.store_at("Location", {"latitude": 40.4200, "longitude": -3.7020}, t0 + timedelta(seconds=30))
+        self.store_at("Location", {"latitude": 40.4250, "longitude": -3.6940}, t0 + timedelta(seconds=40))
+
+        # Re-ingesting the same ts with a different coordinate must not duplicate
+        self.assertFalse(
+            ingestor.append_trip_route_point(trip_id, t0 + timedelta(seconds=30), 40.4210, -3.7010)
+        )
+
+        # Close trip with a fresh final position in vehicle_latest
+        ingestor.upsert_latest(
+            VIN, "Location", json.dumps({"latitude": 40.4300, "longitude": -3.6880}), None, t0 + timedelta(seconds=50)
+        )
+        self.store_at("Gear", "ShiftStateP", t0 + timedelta(seconds=55))
+
+        rows = ingestor.db().execute(
+            "SELECT seq, ts, lat, lon FROM trip_route_points WHERE trip_id=? ORDER BY seq",
+            (trip_id,),
+        ).fetchall()
+        self.assertEqual([r["seq"] for r in rows], [0, 1, 2, 3])
+        self.assertEqual([(r["lat"], r["lon"]) for r in rows], [
+            (40.4150, -3.7100),
+            (40.4200, -3.7020),
+            (40.4250, -3.6940),
+            (40.4300, -3.6880),
+        ])
+
+        # Re-running finalize is strictly idempotent
+        count_again = ingestor.finalize_trip_route(
+            trip_id, end_ts=t0 + timedelta(seconds=55), end_lat=40.4300, end_lon=-3.6880
+        )
+        self.assertEqual(count_again, 4)
+        rows_after = ingestor.db().execute(
+            "SELECT seq, ts, lat, lon FROM trip_route_points WHERE trip_id=? ORDER BY seq",
+            (trip_id,),
+        ).fetchall()
+        self.assertEqual([tuple(r) for r in rows], [tuple(r) for r in rows_after])
+
+    def test_trip_route_finalize_caps_at_max_points_and_keeps_endpoints(self) -> None:
+        t0 = TS
+        self.store_at("Gear", "ShiftStateD", t0)
+        trip_id = int(self.trip()["id"])
+
+        total = ingestor.TRIP_ROUTE_MAX_POINTS + 500
+        with ingestor.db_transaction(ingestor.db()):
+            ingestor.db().executemany(
+                "INSERT INTO trip_route_points (trip_id, seq, ts, lat, lon) VALUES (?, ?, ?, ?, ?)",
+                [
+                    (
+                        trip_id,
+                        i,
+                        ingestor.iso(t0 + timedelta(seconds=i)),
+                        40.4000 + i * 0.0001,
+                        -3.7000 + i * 0.00005,
+                    )
+                    for i in range(total)
+                ],
+            )
+        final_count = ingestor.finalize_trip_route(trip_id)
+        self.assertEqual(final_count, ingestor.TRIP_ROUTE_MAX_POINTS)
+
+        rows = ingestor.db().execute(
+            "SELECT seq, lat, lon FROM trip_route_points WHERE trip_id=? ORDER BY seq",
+            (trip_id,),
+        ).fetchall()
+        self.assertEqual(len(rows), ingestor.TRIP_ROUTE_MAX_POINTS)
+        self.assertEqual(rows[0]["seq"], 0)
+        self.assertEqual(rows[-1]["seq"], ingestor.TRIP_ROUTE_MAX_POINTS - 1)
+        self.assertAlmostEqual(rows[0]["lat"], 40.4000, places=6)
+        self.assertAlmostEqual(rows[0]["lon"], -3.7000, places=6)
+        self.assertAlmostEqual(rows[-1]["lat"], 40.4000 + (total - 1) * 0.0001, places=6)
+        self.assertAlmostEqual(rows[-1]["lon"], -3.7000 + (total - 1) * 0.00005, places=6)
+
+        # Idempotent on second finalize
+        self.assertEqual(ingestor.finalize_trip_route(trip_id), ingestor.TRIP_ROUTE_MAX_POINTS)
+
+    def test_trip_route_backfill_from_telemetry_events(self) -> None:
+        conn = ingestor.db()
+        t0 = TS
+        # Insert 3 trips directly (simulating pre-v0.8.0 DB rows with zero route points)
+        cur1 = conn.execute(
+            "INSERT INTO trips (vin, started_at, ended_at, start_lat, start_lon, end_lat, end_lon, status) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, 'closed')",
+            (VIN, ingestor.iso(t0), ingestor.iso(t0 + timedelta(seconds=60)), 40.41, -3.71, 40.43, -3.69),
+        )
+        trip_with_points = int(cur1.lastrowid)
+        cur2 = conn.execute(
+            "INSERT INTO trips (vin, started_at, ended_at, status) VALUES (?, ?, ?, 'closed')",
+            (VIN, ingestor.iso(t0 + timedelta(hours=2)), ingestor.iso(t0 + timedelta(hours=2, minutes=5))),
+        )
+        empty_trip = int(cur2.lastrowid)
+        cur3 = conn.execute(
+            "INSERT INTO trips (vin, started_at, ended_at, status) VALUES (?, ?, NULL, 'open')",
+            (VIN, ingestor.iso(t0 + timedelta(hours=4))),
+        )
+        open_trip_id = int(cur3.lastrowid)
+
+        # Telemetry events around trip 1:
+        # -3s (outside 2s tolerance), -1s (inside), +10s, +10s dup, invalid, 0,0, out-of-range, +61s (inside), +63s (outside)
+        samples = [
+            (t0 - timedelta(seconds=3), json.dumps({"latitude": 40.400, "longitude": -3.720})),
+            (t0 - timedelta(seconds=1), json.dumps({"latitude": 40.410, "longitude": -3.710})),
+            (t0 + timedelta(seconds=10), json.dumps({"latitude": 40.415, "longitude": -3.705})),
+            (t0 + timedelta(seconds=15), json.dumps({"latitude": 40.415, "longitude": -3.705})),  # consecutive dup
+            (t0 + timedelta(seconds=20), ""),  # invalid/empty
+            (t0 + timedelta(seconds=25), json.dumps({"latitude": 0.0, "longitude": 0.0})),  # 0,0
+            (t0 + timedelta(seconds=30), json.dumps({"latitude": -91.0, "longitude": -3.7})),  # out of range
+            (t0 + timedelta(seconds=61), json.dumps({"latitude": 40.430, "longitude": -3.690})),
+            (t0 + timedelta(seconds=63), json.dumps({"latitude": 40.440, "longitude": -3.680})),
+            # Open trip samples
+            (t0 + timedelta(hours=4, seconds=5), json.dumps({"latitude": 40.450, "longitude": -3.670})),
+            (t0 + timedelta(hours=4, seconds=20), json.dumps({"latitude": 40.455, "longitude": -3.665})),
+        ]
+        conn.executemany(
+            "INSERT INTO telemetry_events (ts, vin, signal_name, value_text) VALUES (?, ?, 'Location', ?)",
+            [(ingestor.iso(ts), VIN, val) for ts, val in samples],
+        )
+
+        populated = ingestor.backfill_trip_routes(conn, now=t0 + timedelta(hours=4, minutes=1))
+        self.assertEqual(populated, 2)
+
+        r1 = conn.execute(
+            "SELECT seq, lat, lon FROM trip_route_points WHERE trip_id=? ORDER BY seq", (trip_with_points,)
+        ).fetchall()
+        self.assertEqual([(r["lat"], r["lon"]) for r in r1], [
+            (40.410, -3.710),
+            (40.415, -3.705),
+            (40.430, -3.690),
+        ])
+
+        r2 = conn.execute(
+            "SELECT * FROM trip_route_points WHERE trip_id=?", (empty_trip,)
+        ).fetchall()
+        self.assertEqual(r2, [])
+
+        r3 = conn.execute(
+            "SELECT seq, lat, lon FROM trip_route_points WHERE trip_id=? ORDER BY seq", (open_trip_id,)
+        ).fetchall()
+        self.assertEqual([(r["lat"], r["lon"]) for r in r3], [
+            (40.450, -3.670),
+            (40.455, -3.665),
+        ])
+
+        # Safely repeatable (trips with points are skipped, empty trip stays empty)
+        self.assertEqual(ingestor.backfill_trip_routes(conn, now=t0 + timedelta(hours=4, minutes=1)), 0)
+
+    def test_trip_route_http_endpoint_shape_scoping_and_errors(self) -> None:
+        conn = ingestor.db()
+        t0 = TS
+        self.store_at("Gear", "ShiftStateD", t0)
+        trip_id = int(self.trip()["id"])
+        self.store_at("Location", {"latitude": 40.4150, "longitude": -3.7100}, t0 + timedelta(seconds=10))
+        self.store_at("Location", {"latitude": 40.4250, "longitude": -3.6950}, t0 + timedelta(seconds=20))
+        self.store_at("Gear", "ShiftStateP", t0 + timedelta(seconds=30))
+
+        # Empty trip for same VIN
+        empty_id = int(
+            conn.execute(
+                "INSERT INTO trips (vin, started_at, ended_at, status) VALUES (?, ?, ?, 'closed')",
+                (VIN, ingestor.iso(t0 + timedelta(hours=1)), ingestor.iso(t0 + timedelta(hours=2))),
+            ).lastrowid
+        )
+        # Trip belonging to a different VIN
+        other_vin = "5YJ3E1EA7KF999999"
+        other_id = int(
+            conn.execute(
+                "INSERT INTO trips (vin, started_at, ended_at, status) VALUES (?, ?, ?, 'closed')",
+                (other_vin, ingestor.iso(t0), ingestor.iso(t0 + timedelta(minutes=5))),
+            ).lastrowid
+        )
+        ingestor.append_trip_route_point(other_id, t0, 40.5, -3.7)
+
+        server = self.serve()
+
+        status, body = self.get_status(server, f"/trips/{trip_id}/route")
+        self.assertEqual(status, 200)
+        self.assertEqual(set(body.keys()), {"trip_id", "points"})
+        self.assertNotIn("vin", body)
+        self.assertNotIn(VIN, json.dumps(body))
+        self.assertEqual(body["trip_id"], trip_id)
+        self.assertEqual(body["points"], [
+            [-3.7100, 40.4150, int((t0 + timedelta(seconds=10)).timestamp())],
+            [-3.6950, 40.4250, int((t0 + timedelta(seconds=20)).timestamp())],
+        ])
+
+        # Empty trip returns 200 with points: []
+        status_empty, body_empty = self.get_status(server, f"/trips/{empty_id}/route")
+        self.assertEqual(status_empty, 200)
+        self.assertEqual(body_empty, {"trip_id": empty_id, "points": []})
+
+        # Unknown trip id -> 404 {"error": "not_found"}
+        status_missing, body_missing = self.get_status(server, "/trips/999999/route")
+        self.assertEqual(status_missing, 404)
+        self.assertEqual(body_missing, {"error": "not_found"})
+
+        # Other VIN's trip is not visible -> 404 {"error": "not_found"}
+        status_other, body_other = self.get_status(server, f"/trips/{other_id}/route")
+        self.assertEqual(status_other, 404)
+        self.assertEqual(body_other, {"error": "not_found"})
+
+        # Strict integer parsing rejects invalid ids
+        for bad in ("abc", "0", "-1", "1.5", "01"):
+            bad_status, _ = self.get_status(server, f"/trips/{bad}/route")
+            self.assertEqual(bad_status, 400, f"expected 400 for id={bad}")
+
+    def test_usage_month_boundaries_filtering_and_december_rollover(self) -> None:
+        conn = ingestor.db()
+        # Insert events spanning Nov 30, Dec 1 (with and without microseconds), Dec 31, Jan 1
+        events = [
+            ("2026-11-30T23:59:59Z", VIN, "Soc"),
+            ("2026-11-30T23:59:59.999999Z", VIN, "Location"),
+            ("2026-12-01T00:00:00Z", VIN, "Soc"),
+            ("2026-12-01T00:00:00.000000Z", VIN, "Location"),
+            ("2026-12-15T12:00:00.123456Z", VIN, "connectivity"),  # excluded
+            ("2026-12-15T12:00:01.000000Z", VIN, "alert:TirePressureLow"),  # included
+            ("2026-12-31T23:59:59.999999Z", VIN, "VehicleSpeed"),
+            ("2026-12-20T10:00:00.000000Z", "5YJ3E1EA7KF999999", "Soc"),  # other VIN excluded
+            ("2027-01-01T00:00:00Z", VIN, "Soc"),
+            ("2027-01-01T00:00:00.000000Z", VIN, "Location"),
+        ]
+        conn.executemany(
+            "INSERT INTO telemetry_events (ts, vin, signal_name) VALUES (?, ?, ?)",
+            events,
+        )
+
+        dec = ingestor.get_usage(conn, VIN, now=datetime(2026, 12, 15, 18, 0, tzinfo=timezone.utc))
+        self.assertEqual(dec["month"], "2026-12")
+        # Dec 1 (2 rows) + alert:* (1 row) + Dec 31 (1 row) = 4; connectivity & Nov 30 & Jan 1 & other VIN excluded
+        self.assertEqual(dec["streaming_signals"], 4)
+        self.assertEqual(dec["commands"], 0)
+        self.assertEqual(dec["data_requests"], 0)
+        self.assertEqual(dec["wakes"], 0)
+        self.assertNotIn("vin", dec)
+
+        jan = ingestor.get_usage(conn, VIN, now=datetime(2027, 1, 2, 0, 0, tzinfo=timezone.utc))
+        self.assertEqual(jan["month"], "2027-01")
+        self.assertEqual(jan["streaming_signals"], 2)
+
+    def test_usage_counters_cli_validation_and_http_endpoint(self) -> None:
+        conn = ingestor.db()
+        now = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
+
+        # CLI valid increments (default count=1 and explicit count)
+        for argv, expected in (
+            (["record-api-call", "command"], {"month": "2026-12", "kind": "command", "count": 1}),
+            (["record-api-call", "command", "4"], {"month": "2026-12", "kind": "command", "count": 5}),
+            (["record-api-call", "data", "3"], {"month": "2026-12", "kind": "data", "count": 3}),
+            (["record-api-call", "wake", "2"], {"month": "2026-12", "kind": "wake", "count": 2}),
+        ):
+            out, err = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                rc = ingestor.run_cli(argv, conn=conn, now=now)
+            self.assertEqual(rc, 0, err.getvalue())
+            self.assertEqual(json.loads(out.getvalue()), expected)
+
+        # Invalid CLI invocations rejected with exit code 2
+        for bad_argv in (
+            [],
+            ["unknown-cmd"],
+            ["record-api-call"],
+            ["record-api-call", "stream", "1"],
+            ["record-api-call", "wake", "-1"],
+            ["record-api-call", "wake", "0"],
+            ["record-api-call", "wake", "1.5"],
+            ["record-api-call", "wake", "abc"],
+            ["record-api-call", "wake", "1", "extra"],
+        ):
+            out, err = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                rc = ingestor.run_cli(bad_argv, conn=conn, now=now)
+            self.assertEqual(rc, 2, f"expected rc=2 for {bad_argv}")
+
+        # Verify HTTP GET /usage shape (uses current UTC month from utcnow())
+        cur_now = ingestor.utcnow()
+        ingestor.record_api_call(conn, "wake", 3, now=cur_now)
+        self.store_at("Soc", 80, cur_now)
+        self.store_at("connectivity", "connected", cur_now)
+
+        server = self.serve()
+        status, body = self.get_status(server, "/usage")
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            set(body.keys()),
+            {"month", "streaming_signals", "commands", "data_requests", "wakes", "as_of"},
+        )
+        self.assertNotIn("vin", body)
+        self.assertNotIn(VIN, json.dumps(body))
+        self.assertEqual(body["month"], cur_now.strftime("%Y-%m"))
+        self.assertGreaterEqual(body["streaming_signals"], 1)
+        self.assertGreaterEqual(body["wakes"], 3)
 
 
 if __name__ == "__main__":
