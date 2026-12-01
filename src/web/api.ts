@@ -6,6 +6,15 @@ import {
   type PushTestResponse,
 } from '../shared/notifications.ts';
 import {
+  type CreatePlaceRequest,
+  type DeletePlaceRequest,
+  PLACES_ROUTES,
+  type Place,
+  type PlacesListResponse,
+  type UpdatePlaceRequest,
+} from '../shared/places.ts';
+import {
+  type AppSettings,
   type ChargeCostRequest,
   SETTINGS_ROUTES,
   type SettingsPatch,
@@ -21,10 +30,12 @@ export class ApiError extends Error {
   override name = 'ApiError';
   readonly status: number;
   readonly reason?: string;
-  constructor(status: number, message: string, reason?: string) {
+  readonly code?: string;
+  constructor(status: number, message: string, reason?: string, code?: string) {
     super(message);
     this.status = status;
     if (reason !== undefined) this.reason = reason;
+    if (code !== undefined) this.code = code;
   }
 }
 
@@ -40,13 +51,20 @@ function handleUnauthorized(): never {
   throw new UnauthenticatedError();
 }
 
-async function readErrorReason(res: Response): Promise<string | undefined> {
+async function readErrorBody(res: Response): Promise<{ reason?: string; code?: string }> {
   try {
     const body = (await res.json()) as { reason?: string; error?: string };
-    return body.reason ?? body.error;
+    return {
+      ...(body.reason !== undefined || body.error !== undefined ? { reason: body.reason ?? body.error } : {}),
+      ...(body.error !== undefined ? { code: body.error } : {}),
+    };
   } catch {
-    return undefined;
+    return {};
   }
+}
+
+async function readErrorReason(res: Response): Promise<string | undefined> {
+  return (await readErrorBody(res)).reason;
 }
 
 /** Typed GET to the session-protected proxy: /api/<endpoint>?<query>. */
@@ -179,4 +197,94 @@ export async function apiSendTestPush(endpoint?: string): Promise<PushTestRespon
     throw new ApiError(res.status, `POST ${PUSH_ROUTES.test} -> ${res.status}`, await readErrorReason(res));
   }
   return (await res.json()) as PushTestResponse;
+}
+
+export interface PlaceMutationResponse {
+  place: Place;
+  places: Place[];
+  settings: AppSettings;
+}
+
+export interface PlaceDeleteResponse {
+  deleted: boolean;
+  places: Place[];
+  settings: AppSettings;
+}
+
+/** List named places and dismissed suggestion keys. */
+export async function apiListPlaces(signal?: AbortSignal): Promise<PlacesListResponse> {
+  const res = await fetch(PLACES_ROUTES.list, {
+    credentials: 'same-origin',
+    headers: { Accept: 'application/json' },
+    ...(signal ? { signal } : {}),
+  });
+  if (res.status === 401) handleUnauthorized();
+  if (!res.ok) throw new ApiError(res.status, `GET ${PLACES_ROUTES.list} -> ${res.status}`);
+  return (await res.json()) as PlacesListResponse;
+}
+
+/** Create a user named place (CSRF-protected JSON POST). */
+export async function apiCreatePlace(req: CreatePlaceRequest): Promise<PlaceMutationResponse> {
+  const res = await fetch(PLACES_ROUTES.create, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(req),
+  });
+  if (res.status === 401) handleUnauthorized();
+  if (!res.ok) {
+    const err = await readErrorBody(res);
+    throw new ApiError(res.status, `POST ${PLACES_ROUTES.create} -> ${res.status}`, err.reason, err.code);
+  }
+  return (await res.json()) as PlaceMutationResponse;
+}
+
+/** Update an existing place (including Home; updates the settings mirror atomically). */
+export async function apiUpdatePlace(id: number, patch: UpdatePlaceRequest): Promise<PlaceMutationResponse> {
+  const url = PLACES_ROUTES.item(id);
+  const res = await fetch(url, {
+    method: 'PATCH',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(patch),
+  });
+  if (res.status === 401) handleUnauthorized();
+  if (!res.ok) {
+    const err = await readErrorBody(res);
+    throw new ApiError(res.status, `PATCH ${url} -> ${res.status}`, err.reason, err.code);
+  }
+  return (await res.json()) as PlaceMutationResponse;
+}
+
+/** Delete a place (deleting Home requires { confirm: true }). */
+export async function apiDeletePlace(id: number, body: DeletePlaceRequest = {}): Promise<PlaceDeleteResponse> {
+  const url = PLACES_ROUTES.item(id);
+  const res = await fetch(url, {
+    method: 'DELETE',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (res.status === 401) handleUnauthorized();
+  if (!res.ok) {
+    const err = await readErrorBody(res);
+    throw new ApiError(res.status, `DELETE ${url} -> ${res.status}`, err.reason, err.code);
+  }
+  return (await res.json()) as PlaceDeleteResponse;
+}
+
+/** Persist dismissal of a suggested frequent place cluster key. */
+export async function apiDismissPlaceSuggestion(key: string): Promise<{ dismissedSuggestions: string[] }> {
+  const res = await fetch(PLACES_ROUTES.dismissSuggestion, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ key }),
+  });
+  if (res.status === 401) handleUnauthorized();
+  if (!res.ok) {
+    const err = await readErrorBody(res);
+    throw new ApiError(res.status, `POST ${PLACES_ROUTES.dismissSuggestion} -> ${res.status}`, err.reason, err.code);
+  }
+  return (await res.json()) as { dismissedSuggestions: string[] };
 }

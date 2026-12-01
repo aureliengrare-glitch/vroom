@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { hasHome } from '../../shared/charging.ts';
 import type { MessageKey } from '../../shared/i18n/runtime.ts';
+import { findHomePlace, type Place, placeDisplayName } from '../../shared/places.ts';
 import type { AppSettings } from '../../shared/settings.ts';
 import type { Trip } from '../../shared/upstream-types.ts';
 import { listAvailableCountries, type TripCountries } from '../lib/country.ts';
@@ -15,7 +15,9 @@ import {
   type DurationBucket,
   type EfficiencyBucket,
   filterAndSortTrips,
-  type HomePlaceFilter,
+  formatPlaceFilter,
+  type PlaceFilterDirection,
+  parsePlaceFilter,
   type TempBucket,
   type TimeOfDayFilter,
   type TripFilters,
@@ -23,6 +25,7 @@ import {
 } from '../lib/trip-filters.ts';
 import { navigate, ROUTES } from '../router.ts';
 import { HapticButton } from './Haptic.tsx';
+import { PlaceIcon } from './PlaceIcon.tsx';
 import { Sheet } from './Sheet.tsx';
 import { SegmentedControl } from './Ui.tsx';
 
@@ -87,11 +90,10 @@ const ASSISTED_OPTIONS: readonly Opt<AssistedFilter | null>[] = [
   { value: 'mostly', labelKey: 'filters.mostlyAssisted' },
 ];
 
-const HOME_OPTIONS: readonly Opt<HomePlaceFilter | null>[] = [
-  { value: null, labelKey: 'filters.any' },
-  { value: 'home_any', labelKey: 'filters.homeEither' },
-  { value: 'home_start', labelKey: 'filters.homeStart' },
-  { value: 'home_end', labelKey: 'filters.homeEnd' },
+const DIRECTION_OPTIONS: readonly Opt<PlaceFilterDirection>[] = [
+  { value: 'any', labelKey: 'filters.placeEither' },
+  { value: 'start', labelKey: 'filters.placeStart' },
+  { value: 'end', labelKey: 'filters.placeEnd' },
 ];
 
 const TEMP_OPTIONS: readonly Opt<TempBucket | null>[] = [
@@ -143,6 +145,7 @@ export function TripFiltersSheet({
   trips,
   countryIndex,
   settings,
+  places,
   showAssisted,
   onApply,
   onReset,
@@ -153,6 +156,7 @@ export function TripFiltersSheet({
   trips: readonly Trip[];
   countryIndex: ReadonlyMap<number, TripCountries>;
   settings: AppSettings;
+  places: readonly Place[];
   showAssisted: boolean;
   onApply: (next: TripFilters) => void;
   onReset: () => void;
@@ -165,7 +169,16 @@ export function TripFiltersSheet({
     if (open) setDraft(filters);
   }, [open, filters]);
 
-  const homeConfigured = hasHome(settings);
+  const homePlace = useMemo(() => findHomePlace(places), [places]);
+  const parsedDraftPlace = useMemo(() => parsePlaceFilter(draft.place), [draft.place]);
+
+  const selectedPlace = useMemo(() => {
+    if (!parsedDraftPlace) return null;
+    if (parsedDraftPlace.target === 'home') return homePlace;
+    return places.find((p) => p.id === parsedDraftPlace.id) ?? null;
+  }, [parsedDraftPlace, homePlace, places]);
+
+  const selectedDirection: PlaceFilterDirection = parsedDraftPlace?.direction ?? 'any';
 
   const countries = useMemo(
     () => listAvailableCountries(trips, countryIndex, draft.country),
@@ -173,8 +186,8 @@ export function TripFiltersSheet({
   );
 
   const previewCount = useMemo(
-    () => (open ? filterAndSortTrips(trips, draft, { settings, countryIndex }).length : 0),
-    [open, trips, draft, settings, countryIndex],
+    () => (open ? filterAndSortTrips(trips, draft, { settings, places, countryIndex }).length : 0),
+    [open, trips, draft, settings, places, countryIndex],
   );
 
   const hasDraftChangesOrActive =
@@ -194,7 +207,9 @@ export function TripFiltersSheet({
     onReset();
   };
 
-  const subtitle = `${previewCount} of ${trips.length} trip${trips.length === 1 ? '' : 's'}`;
+  const subtitle = t('trips.countOf', { shown: previewCount, total: trips.length });
+  const homeLabel = homePlace ? placeDisplayName(homePlace, t('common.home')) : t('common.home');
+  const homeQuickActive = draft.place === 'home_any' || (homePlace !== null && draft.place === `${homePlace.id}:any`);
 
   return (
     <Sheet
@@ -231,7 +246,7 @@ export function TripFiltersSheet({
                 }))
               }
             >
-              7 days
+              {t('filters.days7')}
             </HapticButton>
             <HapticButton
               class={draft.range === '30d' ? 'chip-btn filter-chip filter-chip--active' : 'chip-btn filter-chip'}
@@ -245,20 +260,20 @@ export function TripFiltersSheet({
                 }))
               }
             >
-              30 days
+              {t('filters.days30')}
             </HapticButton>
-            {homeConfigured && (
+            {homePlace && (
               <HapticButton
-                class={draft.place === 'home_any' ? 'chip-btn filter-chip filter-chip--active' : 'chip-btn filter-chip'}
-                aria-pressed={draft.place === 'home_any'}
+                class={homeQuickActive ? 'chip-btn filter-chip filter-chip--active' : 'chip-btn filter-chip'}
+                aria-pressed={homeQuickActive}
                 onClick={() =>
                   setDraft((prev) => ({
                     ...prev,
-                    place: prev.place === 'home_any' ? null : 'home_any',
+                    place: homeQuickActive ? null : 'home_any',
                   }))
                 }
               >
-                Home
+                {homeLabel}
               </HapticButton>
             )}
           </fieldset>
@@ -400,26 +415,64 @@ export function TripFiltersSheet({
 
         <section class="filter-group">
           <div class="filter-group__header">
-            <span class="sheet-section-label">{t('filters.home')}</span>
+            <span class="sheet-section-label">{t('filters.place')}</span>
           </div>
-          {homeConfigured ? (
-            <OptionChips
-              options={HOME_OPTIONS}
-              value={draft.place}
-              onChange={(place) => setDraft((prev) => ({ ...prev, place }))}
-              ariaLabel={t('filters.homeHint')}
-            />
+          {places.length > 0 ? (
+            <div class="stack-sm">
+              <fieldset class="filter-options" aria-label={t('filters.placeHint')}>
+                <HapticButton
+                  class={draft.place === null ? 'filter-option filter-option--active' : 'filter-option'}
+                  aria-pressed={draft.place === null}
+                  onClick={() => setDraft((prev) => ({ ...prev, place: null }))}
+                >
+                  {t('filters.any')}
+                </HapticButton>
+                {places.map((p) => {
+                  const active = selectedPlace?.id === p.id;
+                  const label = placeDisplayName(p, t('common.home'));
+                  return (
+                    <HapticButton
+                      key={p.id}
+                      class={active ? 'filter-option filter-option--active' : 'filter-option'}
+                      aria-pressed={active}
+                      onClick={() =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          place: active ? null : formatPlaceFilter(p, selectedPlace ? selectedDirection : 'any'),
+                        }))
+                      }
+                    >
+                      <PlaceIcon icon={p.icon} size={14} />
+                      <span>{label}</span>
+                    </HapticButton>
+                  );
+                })}
+              </fieldset>
+              {selectedPlace && (
+                <SegmentedControl
+                  options={DIRECTION_OPTIONS.map((o) => ({ value: o.value, label: t(o.labelKey) }))}
+                  value={selectedDirection}
+                  onChange={(dir) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      place: formatPlaceFilter(selectedPlace, dir),
+                    }))
+                  }
+                  ariaLabel={t('filters.placeDirectionHint')}
+                />
+              )}
+            </div>
           ) : (
             <div class="hint-banner">
-              <span>{t('filters.homeNotSet')}</span>
+              <span>{t('places.noPlacesYet')}</span>
               <HapticButton
                 class="hint-banner__cta"
                 onClick={() => {
                   onClose();
-                  navigate(ROUTES.settings);
+                  navigate(`${ROUTES.settings}#places`);
                 }}
               >
-                Set home
+                {t('places.managePlaces')}
               </HapticButton>
             </div>
           )}
