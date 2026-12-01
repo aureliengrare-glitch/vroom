@@ -43,6 +43,14 @@ describe('i18n catalogs', () => {
       for (const [k, v] of Object.entries(catalogs[locale].alerts)) {
         expect(v, `${locale}.alerts.${k}`).not.toMatch(forbidden);
       }
+      for (const [k, v] of Object.entries(catalogs[locale].stats)) {
+        if (k.startsWith('usage')) {
+          expect(v, `${locale}.stats.${k}`).not.toMatch(forbidden);
+        }
+      }
+      for (const k of ['pullToRefresh', 'releaseToRefresh', 'refreshing'] as const) {
+        expect(catalogs[locale].common[k], `${locale}.common.${k}`).not.toMatch(forbidden);
+      }
       expect(catalogs[locale].push.testTitle, `${locale}.push.testTitle`).toBe('Vroom');
     }
   });

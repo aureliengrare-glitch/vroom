@@ -9,9 +9,11 @@ import math
 import os
 import re
 import sqlite3
+import sys
 import threading
 import time
-from datetime import datetime, timezone
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -159,6 +161,24 @@ MIN_WH_PER_KM_DISTANCE_KM = 0.5
 # (before the next trip starts) so short trips still finalize assisted_km accurately.
 ASSISTED_LATE_WINDOW_SECONDS = 300
 ASSISTED_SIGNALS = {"MilesSinceReset", "SelfDrivingMilesSinceReset"}
+
+# Trip route storage (v0.8.0+): max points kept per trip after even downsampling, and window
+# tolerance on each side when backfilling from telemetry_events.
+TRIP_ROUTE_MAX_POINTS = 2000
+TRIP_ROUTE_BACKFILL_TOLERANCE_SECONDS = 2
+TRIP_ROUTE_PATH_RE = re.compile(r"^/trips/([^/]+)/route$")
+MAX_SAFE_TRIP_ID = (1 << 53) - 1
+
+# Official Tesla Fleet API pricing (developer.tesla.com, 1 Dec 2026).
+# Mirrored in src/shared/tesla-usage.ts.
+TESLA_USAGE_PRICING = {
+    "streaming_signals_per_usd": 150_000,
+    "commands_per_usd": 1_000,
+    "data_requests_per_usd": 500,
+    "wakes_per_usd": 50,
+    "monthly_credit_usd": 10.0,
+}
+TESLA_USAGE_KINDS = ("command", "data", "wake")
 
 TRIP_API_COLUMNS = (
     "id", "vin", "started_at", "ended_at", "start_lat", "start_lon", "end_lat", "end_lon",
@@ -354,7 +374,22 @@ def unwrap_payload(payload: Any) -> Any:
     return payload
 
 
-def connect_db() -> sqlite3.Connection:
+@contextmanager
+def db_transaction(conn: sqlite3.Connection):
+    """Explicit transaction helper for connections opened with isolation_level=None."""
+    if conn.in_transaction:
+        yield
+        return
+    conn.execute("BEGIN")
+    try:
+        yield
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+
+
+def connect_db(run_backfill: bool = True) -> sqlite3.Connection:
     Path(SQLITE_PATH).parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(SQLITE_PATH, check_same_thread=False, isolation_level=None)
     conn.row_factory = sqlite3.Row
@@ -396,6 +431,22 @@ def connect_db() -> sqlite3.Connection:
             status TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_trips_vin_started ON trips (vin, started_at);
+
+        CREATE TABLE IF NOT EXISTS trip_route_points (
+            trip_id INTEGER NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+            seq INTEGER NOT NULL,
+            ts TEXT NOT NULL,
+            lat REAL NOT NULL,
+            lon REAL NOT NULL,
+            PRIMARY KEY (trip_id, seq)
+        ) WITHOUT ROWID;
+
+        CREATE TABLE IF NOT EXISTS tesla_api_usage (
+            month TEXT NOT NULL,
+            kind TEXT NOT NULL CHECK(kind IN ('command','data','wake')),
+            count INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (month, kind)
+        );
 
         CREATE TABLE IF NOT EXISTS charges (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -498,6 +549,8 @@ def connect_db() -> sqlite3.Connection:
         """
     )
     migrate_schema(conn)
+    if run_backfill:
+        backfill_trip_routes(conn)
     return conn
 
 
@@ -549,13 +602,309 @@ def latest_text(vin: str, *names: str) -> str | None:
 
 
 def latest_location(vin: str) -> tuple[float | None, float | None]:
+    lat, lon, _ = latest_location_with_ts(vin)
+    return lat, lon
+
+
+def latest_location_with_ts(vin: str) -> tuple[float | None, float | None, datetime | None]:
     row = db().execute(
-        "SELECT value_text FROM vehicle_latest WHERE vin=? AND signal_name='Location'",
+        "SELECT value_text, updated_at FROM vehicle_latest WHERE vin=? AND signal_name='Location'",
         (vin,),
     ).fetchone()
     if not row:
-        return None, None
-    return extract_location(row["value_text"])
+        return None, None, None
+    lat, lon = extract_location(row["value_text"])
+    return lat, lon, parse_ts(row["updated_at"])
+
+
+def is_valid_coord(lat: Any, lon: Any) -> bool:
+    """True when (lat, lon) is a finite Earth coordinate and not Null Island (0, 0)."""
+    if lat is None or lon is None:
+        return False
+    if isinstance(lat, bool) or isinstance(lon, bool):
+        return False
+    try:
+        lat_f = float(lat)
+        lon_f = float(lon)
+    except (TypeError, ValueError):
+        return False
+    if not (math.isfinite(lat_f) and math.isfinite(lon_f)):
+        return False
+    if lat_f < -90.0 or lat_f > 90.0 or lon_f < -180.0 or lon_f > 180.0:
+        return False
+    if lat_f == 0.0 and lon_f == 0.0:
+        return False
+    return True
+
+
+def downsample_route_points(
+    points: list[tuple[str, float, float]],
+    max_points: int = TRIP_ROUTE_MAX_POINTS,
+) -> list[tuple[str, float, float]]:
+    """Evenly downsample route points to at most max_points, always keeping first and last."""
+    n = len(points)
+    if max_points < 2 or n <= max_points:
+        return list(points)
+    last_idx = n - 1
+    denom = max_points - 1
+    out: list[tuple[str, float, float]] = []
+    prev_idx = -1
+    for i in range(max_points):
+        if i == 0:
+            idx = 0
+        elif i == denom:
+            idx = last_idx
+        else:
+            idx = int(i * last_idx / denom + 0.5)
+            if idx <= prev_idx:
+                idx = prev_idx + 1
+            if idx >= last_idx:
+                idx = last_idx - 1
+        out.append(points[idx])
+        prev_idx = idx
+    out[0] = points[0]
+    out[-1] = points[-1]
+    return out
+
+
+def normalize_route_points(
+    points: list[tuple[str, float, float]],
+    max_points: int = TRIP_ROUTE_MAX_POINTS,
+) -> list[tuple[str, float, float]]:
+    """Filter invalid coordinates, drop duplicate ts and consecutive duplicate coords, and cap."""
+    cleaned: list[tuple[str, float, float]] = []
+    seen_ts: set[str] = set()
+    for ts_str, lat, lon in points:
+        if not is_valid_coord(lat, lon):
+            continue
+        lat_f, lon_f = float(lat), float(lon)
+        if ts_str in seen_ts:
+            continue
+        if cleaned and cleaned[-1][1] == lat_f and cleaned[-1][2] == lon_f:
+            continue
+        seen_ts.add(ts_str)
+        cleaned.append((ts_str, lat_f, lon_f))
+    return downsample_route_points(cleaned, max_points)
+
+
+def append_trip_route_point(
+    trip_id: int,
+    ts: datetime | str,
+    lat: float | None,
+    lon: float | None,
+    conn: sqlite3.Connection | None = None,
+) -> bool:
+    """Append one valid route point for an open trip. Idempotent on duplicate ts or consecutive coord."""
+    if not is_valid_coord(lat, lon):
+        return False
+    c = conn or db()
+    ts_str = ts if isinstance(ts, str) else iso(ts)
+    lat_f, lon_f = float(lat), float(lon)
+    # Reject duplicate ts (idempotent on re-ingestion / replay).
+    dup_ts = c.execute(
+        "SELECT 1 FROM trip_route_points WHERE trip_id=? AND ts=? LIMIT 1",
+        (trip_id, ts_str),
+    ).fetchone()
+    if dup_ts is not None:
+        return False
+    last = c.execute(
+        "SELECT seq, lat, lon FROM trip_route_points WHERE trip_id=? ORDER BY seq DESC LIMIT 1",
+        (trip_id,),
+    ).fetchone()
+    if last is not None and last["lat"] == lat_f and last["lon"] == lon_f:
+        return False
+    next_seq = (int(last["seq"]) + 1) if last is not None else 0
+    c.execute(
+        "INSERT OR IGNORE INTO trip_route_points (trip_id, seq, ts, lat, lon) VALUES (?, ?, ?, ?, ?)",
+        (trip_id, next_seq, ts_str, lat_f, lon_f),
+    )
+    return True
+
+
+def finalize_trip_route(
+    trip_id: int,
+    end_ts: datetime | str | None = None,
+    end_lat: float | None = None,
+    end_lon: float | None = None,
+    include_end_if_empty: bool = False,
+    conn: sqlite3.Connection | None = None,
+) -> int:
+    """Finalize a trip's route at close: include end position, dedupe, and cap at TRIP_ROUTE_MAX_POINTS.
+
+    Safe to call repeatedly (idempotent) and atomic via SQLite transaction.
+    Returns the final number of stored route points.
+    """
+    c = conn or db()
+    rows = c.execute(
+        "SELECT seq, ts, lat, lon FROM trip_route_points WHERE trip_id=? ORDER BY seq ASC",
+        (trip_id,),
+    ).fetchall()
+    raw: list[tuple[str, float, float]] = [(str(r["ts"]), float(r["lat"]), float(r["lon"])) for r in rows]
+    if is_valid_coord(end_lat, end_lon) and (raw or include_end_if_empty):
+        end_ts_str = (
+            end_ts
+            if isinstance(end_ts, str)
+            else iso(end_ts) if end_ts is not None else iso()
+        )
+        raw.append((end_ts_str, float(end_lat), float(end_lon)))
+
+    final = normalize_route_points(raw, TRIP_ROUTE_MAX_POINTS)
+    existing = [(str(r["ts"]), float(r["lat"]), float(r["lon"])) for r in rows]
+    existing_seqs = [int(r["seq"]) for r in rows]
+    expected_seqs = list(range(len(final)))
+    if final == existing and existing_seqs == expected_seqs:
+        return len(final)
+
+    with db_transaction(c):
+        c.execute("DELETE FROM trip_route_points WHERE trip_id=?", (trip_id,))
+        if final:
+            c.executemany(
+                "INSERT INTO trip_route_points (trip_id, seq, ts, lat, lon) VALUES (?, ?, ?, ?, ?)",
+                [(trip_id, seq, ts_str, lat_f, lon_f) for seq, (ts_str, lat_f, lon_f) in enumerate(final)],
+            )
+    return len(final)
+
+
+def backfill_trip_routes(conn: sqlite3.Connection, now: datetime | None = None) -> int:
+    """Rebuild route points for every trip that has zero points, using telemetry_events Location rows.
+
+    Uses the existing (vin, signal_name, ts) index and batches all writes in one transaction.
+    Safe to run repeatedly: trips that already have points are skipped, and trips with no Location
+    samples in their [started_at - 2s, ended_at + 2s] window stay at zero points.
+    Returns the number of trips populated.
+    """
+    trips_missing = conn.execute(
+        """
+        SELECT t.id, t.vin, t.started_at, t.ended_at
+        FROM trips t
+        WHERE NOT EXISTS (
+            SELECT 1 FROM trip_route_points p WHERE p.trip_id = t.id
+        )
+        ORDER BY t.id ASC
+        """
+    ).fetchall()
+    if not trips_missing:
+        return 0
+
+    tol = timedelta(seconds=TRIP_ROUTE_BACKFILL_TOLERANCE_SECONDS)
+    now_dt = now or utcnow()
+    populated = 0
+
+    with db_transaction(conn):
+        for trip in trips_missing:
+            started_dt = parse_ts(trip["started_at"])
+            ended_dt = parse_ts(trip["ended_at"]) if trip["ended_at"] else now_dt
+            start_bound = iso(started_dt - tol)
+            end_bound = iso(ended_dt + tol)
+            events = conn.execute(
+                """
+                SELECT ts, value_text
+                FROM telemetry_events
+                WHERE vin = ? AND signal_name = 'Location' AND ts >= ? AND ts <= ?
+                ORDER BY ts ASC, id ASC
+                """,
+                (trip["vin"], start_bound, end_bound),
+            ).fetchall()
+            if not events:
+                continue
+            raw_points: list[tuple[str, float, float]] = []
+            for ev in events:
+                text = ev["value_text"]
+                if not text:
+                    continue
+                lat, lon = extract_location(text)
+                if is_valid_coord(lat, lon):
+                    raw_points.append((str(ev["ts"]), float(lat), float(lon)))
+            final = normalize_route_points(raw_points, TRIP_ROUTE_MAX_POINTS)
+            if not final:
+                continue
+            conn.executemany(
+                "INSERT INTO trip_route_points (trip_id, seq, ts, lat, lon) VALUES (?, ?, ?, ?, ?)",
+                [(int(trip["id"]), seq, ts_str, lat_f, lon_f) for seq, (ts_str, lat_f, lon_f) in enumerate(final)],
+            )
+            populated += 1
+
+    if populated:
+        LOG.info("backfilled trip routes for %d trip(s)", populated)
+    return populated
+
+
+def utc_month_bounds(now: datetime | None = None) -> tuple[str, str, str]:
+    """Return (month 'YYYY-MM', start_bound, next_bound) for the current calendar month in UTC.
+
+    Bounds omit the trailing 'Z'/fractional seconds ('YYYY-MM-01T00:00:00') so ISO-8601 UTC strings
+    both with and without microseconds compare accurately (in ASCII '.' < 'Z').
+    """
+    t = (now or utcnow()).astimezone(timezone.utc)
+    month_key = f"{t.year:04d}-{t.month:02d}"
+    start_bound = f"{t.year:04d}-{t.month:02d}-01T00:00:00"
+    if t.month == 12:
+        next_year, next_month = t.year + 1, 1
+    else:
+        next_year, next_month = t.year, t.month + 1
+    next_bound = f"{next_year:04d}-{next_month:02d}-01T00:00:00"
+    return month_key, start_bound, next_bound
+
+
+def get_usage(conn: sqlite3.Connection, vin: str, now: datetime | None = None) -> dict[str, Any]:
+    """Return local Tesla Fleet API usage counters for the current UTC calendar month.
+
+    Scoped to `vin` for telemetry_events; never includes VIN or coordinates in the returned dict.
+    Uses the existing (vin, ts) index range scan and excludes server-generated 'connectivity'.
+    """
+    now_dt = (now or utcnow()).astimezone(timezone.utc)
+    month_key, start_bound, next_bound = utc_month_bounds(now_dt)
+    streaming_row = conn.execute(
+        """
+        SELECT COUNT(*) AS n
+        FROM telemetry_events
+        WHERE vin = ? AND ts >= ? AND ts < ? AND signal_name != 'connectivity'
+        """,
+        (vin, start_bound, next_bound),
+    ).fetchone()
+    streaming = int(streaming_row["n"]) if streaming_row else 0
+
+    rows = conn.execute(
+        "SELECT kind, count FROM tesla_api_usage WHERE month = ?",
+        (month_key,),
+    ).fetchall()
+    counts = {str(r["kind"]): int(r["count"]) for r in rows}
+    return {
+        "month": month_key,
+        "streaming_signals": streaming,
+        "commands": counts.get("command", 0),
+        "data_requests": counts.get("data", 0),
+        "wakes": counts.get("wake", 0),
+        "as_of": iso(now_dt),
+    }
+
+
+def record_api_call(
+    conn: sqlite3.Connection,
+    kind: str,
+    count: int = 1,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Increment one Tesla API call counter (command | data | wake) for the current UTC month."""
+    if kind not in TESLA_USAGE_KINDS:
+        raise ValueError(f"unknown kind: {kind!r} (expected one of {', '.join(TESLA_USAGE_KINDS)})")
+    if isinstance(count, bool) or not isinstance(count, int) or count <= 0:
+        raise ValueError("count must be a positive integer")
+    month_key, _, _ = utc_month_bounds(now)
+    with db_transaction(conn):
+        conn.execute(
+            """
+            INSERT INTO tesla_api_usage (month, kind, count)
+            VALUES (?, ?, ?)
+            ON CONFLICT(month, kind) DO UPDATE SET count = count + excluded.count
+            """,
+            (month_key, kind, count),
+        )
+    row = conn.execute(
+        "SELECT count FROM tesla_api_usage WHERE month = ? AND kind = ?",
+        (month_key, kind),
+    ).fetchone()
+    return {"month": month_key, "kind": kind, "count": int(row["count"]) if row else count}
 
 
 def open_trip(vin: str) -> sqlite3.Row | None:
@@ -896,13 +1245,13 @@ def start_trip(vin: str, ts: datetime) -> None:
     if open_trip(vin):
         return
     finish_parking(vin, ts)
-    lat, lon = latest_location(vin)
+    lat, lon, loc_ts = latest_location_with_ts(vin)
     odo = miles_to_km(latest_num(vin, "Odometer"))
     soc = latest_num(vin, "Soc", "BatteryLevel")
     energy = latest_num(vin, "EnergyRemaining")
     msr = latest_num(vin, "MilesSinceReset")
     sd_miles = latest_num(vin, "SelfDrivingMilesSinceReset")
-    db().execute(
+    cur = db().execute(
         """
         INSERT INTO trips (
             vin, started_at, start_lat, start_lon, start_odometer_km, start_soc,
@@ -912,6 +1261,14 @@ def start_trip(vin: str, ts: datetime) -> None:
         """,
         (vin, iso(ts), lat, lon, odo, soc, energy, msr, sd_miles),
     )
+    trip_id = cur.lastrowid
+    if (
+        trip_id is not None
+        and loc_ts is not None
+        and abs((ts - loc_ts).total_seconds()) <= TRIP_ROUTE_BACKFILL_TOLERANCE_SECONDS
+        and is_valid_coord(lat, lon)
+    ):
+        append_trip_route_point(int(trip_id), loc_ts, lat, lon)
     LOG.info("trip started vin=%s at=%s", vin, iso(ts))
 
 
@@ -931,7 +1288,7 @@ def finish_trip(vin: str, ts: datetime) -> None:
     trip = open_trip(vin)
     if not trip:
         return
-    lat, lon = latest_location(vin)
+    lat, lon, loc_ts = latest_location_with_ts(vin)
     odo = miles_to_km(latest_num(vin, "Odometer"))
     soc = latest_num(vin, "Soc", "BatteryLevel")
     energy = latest_num(vin, "EnergyRemaining")
@@ -985,6 +1342,17 @@ def finish_trip(vin: str, ts: datetime) -> None:
             end_msr, end_sd, assisted_km, assisted_pct, assisted_reset,
             trip["id"],
         ),
+    )
+    loc_in_trip_window = (
+        loc_ts is not None
+        and loc_ts >= started - timedelta(seconds=TRIP_ROUTE_BACKFILL_TOLERANCE_SECONDS)
+    )
+    finalize_trip_route(
+        int(trip["id"]),
+        end_ts=ts,
+        end_lat=lat,
+        end_lon=lon,
+        include_end_if_empty=loc_in_trip_window,
     )
     LOG.info(
         "trip ended vin=%s id=%s distance_km=%s energy_kwh=%s", vin, trip["id"], distance, energy_used
@@ -1278,6 +1646,11 @@ def store_event(vin: str, signal: str, value: Any, ts: datetime, raw: Any) -> No
             update_trip_metrics(vin, number)
     elif signal == "OutsideTemp":
         update_trip_climate(vin, number)
+    elif signal == "Location" and not invalid:
+        trip = open_trip(vin)
+        if trip is not None:
+            loc_lat, loc_lon = extract_location(text)
+            append_trip_route_point(int(trip["id"]), ts, loc_lat, loc_lon)
 
     if signal in {"ChargeState", "DetailedChargeState"}:
         state = normalize_state(value)
@@ -1532,6 +1905,31 @@ class ApiHandler(BaseHTTPRequestHandler):
                         (vin, limit),
                     ).fetchall()
                     return self._send(200, {"vin": vin, "trips": [row_to_dict(r) for r in rows]})
+                route_match = TRIP_ROUTE_PATH_RE.match(path)
+                if route_match:
+                    raw_id = route_match.group(1)
+                    if not re.fullmatch(r"[1-9][0-9]*", raw_id):
+                        return self._send(400, {"error": "bad_request"})
+                    trip_id = int(raw_id)
+                    if trip_id > MAX_SAFE_TRIP_ID:
+                        return self._send(400, {"error": "bad_request"})
+                    trip_row = db().execute(
+                        "SELECT id FROM trips WHERE id=? AND vin=?",
+                        (trip_id, vin),
+                    ).fetchone()
+                    if not trip_row:
+                        return self._send(404, {"error": "not_found"})
+                    pts = db().execute(
+                        "SELECT ts, lat, lon FROM trip_route_points WHERE trip_id=? ORDER BY seq ASC",
+                        (trip_id,),
+                    ).fetchall()
+                    points = [
+                        [float(r["lon"]), float(r["lat"]), int(parse_ts(r["ts"]).timestamp())]
+                        for r in pts
+                    ]
+                    return self._send(200, {"trip_id": trip_id, "points": points})
+                if path == "/usage":
+                    return self._send(200, get_usage(db(), vin))
                 if path == "/charges":
                     rows = db().execute(
                         f"SELECT {', '.join(CHARGE_API_COLUMNS)} FROM charges WHERE vin=? ORDER BY started_at DESC LIMIT ?",
@@ -1664,7 +2062,45 @@ class ApiHandler(BaseHTTPRequestHandler):
         return self._send(404, {"ok": False, "error": "not found"})
 
 
-def main() -> None:
+def run_cli(argv: list[str], conn: sqlite3.Connection | None = None, now: datetime | None = None) -> int:
+    """Run one-off ingestor CLI subcommands (currently: record-api-call <command|data|wake> [count])."""
+    if not argv or argv[0] != "record-api-call":
+        sys.stderr.write("usage: ingestor.py record-api-call <command|data|wake> [count]\n")
+        return 2
+    args = argv[1:]
+    if len(args) < 1 or len(args) > 2:
+        sys.stderr.write("usage: ingestor.py record-api-call <command|data|wake> [count]\n")
+        return 2
+    kind = args[0]
+    if kind not in TESLA_USAGE_KINDS:
+        sys.stderr.write(f"error: unknown kind {kind!r} (expected command, data, or wake)\n")
+        return 2
+    count = 1
+    if len(args) == 2:
+        raw_count = args[1]
+        if not re.fullmatch(r"[0-9]+", raw_count):
+            sys.stderr.write("error: count must be a positive integer\n")
+            return 2
+        count = int(raw_count)
+        if count <= 0:
+            sys.stderr.write("error: count must be a positive integer\n")
+            return 2
+
+    owned_conn = conn is None
+    c = conn if conn is not None else connect_db(run_backfill=False)
+    try:
+        result = record_api_call(c, kind, count, now=now)
+        sys.stdout.write(json.dumps(result, separators=(",", ":")) + "\n")
+        return 0
+    finally:
+        if owned_conn:
+            c.close()
+
+
+def main(argv: list[str] | None = None) -> None:
+    cli_args = sys.argv[1:] if argv is None else argv
+    if cli_args:
+        raise SystemExit(run_cli(cli_args))
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     global _db
     _db = connect_db()

@@ -13,8 +13,10 @@
   "include": [
     ".",
     "../shared",
+    "../../scripts/pull-gauge-shot",
     "../../test/web/charts.test.ts",
     "../../test/web/haptics.test.ts",
+    "../../test/web/pull-to-refresh.test.ts",
     "../../test/web/push.test.ts",
     "../../test/web/setup-flow.test.ts"
   ]

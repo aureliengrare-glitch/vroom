@@ -34,13 +34,17 @@ export function memoryStore(): SqliteAuthStore {
 }
 
 /** Upstream fake that records calls and answers with a fixed body. */
-export function fakeUpstream(body: unknown = { ok: true }): UpstreamClient & { calls: unknown[][] } {
+export function fakeUpstream(body: unknown = { ok: true }, status = 200): UpstreamClient & { calls: unknown[][] } {
   const calls: unknown[][] = [];
   return {
     calls,
     async get(endpoint, query) {
       calls.push([endpoint, query]);
-      return { status: 200, body: JSON.stringify(body) };
+      return { status, body: JSON.stringify(body) };
+    },
+    async getTripRoute(tripId) {
+      calls.push(['tripRoute', tripId]);
+      return { status, body: JSON.stringify(body) };
     },
   };
 }

@@ -11,6 +11,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Public product site at [usevroom.app](https://usevroom.app).
 
+## [0.8.0] - 2026-12-01
+
+### Added
+
+- Trip maps now show the exact route you drove instead of a straight line from start to finish.
+- Routes of existing trips are rebuilt automatically from the positions the car already sent. Routes stay on your own server and no map service sees them beyond the usual map tiles.
+- A Tesla API usage bar at the bottom of Stats shows roughly how much of the monthly free credit you have used. It is an estimate; Tesla's invoice is the reference.
+
+### Changed
+
+- Pull to refresh now shows a small speedometer. The needle rises as you pull and sweeps while the page reloads.
+- On Android the refresh also gives a short vibration. iPhone does not allow this in a web app.
+- Very old trips with no recorded positions still show the straight line from start to finish.
+
 ## [0.7.1] - 2026-12-01
 
 ### Fixed
@@ -140,7 +154,8 @@ First public release of Vroom, a self-hosted dashboard for Tesla vehicles only. 
 - Passkey sign-in (Face ID) for a single owner.
 - An installable app you host yourself.
 
-[Unreleased]: https://github.com/iamaurelien/vroom/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/iamaurelien/vroom/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/iamaurelien/vroom/releases/tag/v0.8.0
 [0.7.1]: https://github.com/iamaurelien/vroom/releases/tag/v0.7.1
 [0.7.0]: https://github.com/iamaurelien/vroom/releases/tag/v0.7.0
 [0.6.0]: https://github.com/iamaurelien/vroom/releases/tag/v0.6.0

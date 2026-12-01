@@ -1,5 +1,14 @@
 import { useMemo, useState } from 'preact/hooks';
-import type { BatteryDay, Charge, ParkingSession, TelemetryEvent, Trip } from '../../shared/upstream-types.ts';
+import { bcp47 } from '../../shared/i18n/index.ts';
+import { estimateUsage, TESLA_USAGE_PRICING, type UsagePartKind } from '../../shared/tesla-usage.ts';
+import type {
+  BatteryDay,
+  Charge,
+  ParkingSession,
+  TelemetryEvent,
+  TeslaUsage,
+  Trip,
+} from '../../shared/upstream-types.ts';
 import { apiGet } from '../api.ts';
 import { BarChart, ChargingShareBar, LineChart, ParkingDrainCauseBar } from '../components/Charts.tsx';
 import { HapticButton } from '../components/Haptic.tsx';
@@ -16,8 +25,15 @@ import {
   socSeries,
 } from '../lib/aggregate.ts';
 import { formatCurrency, formatNumber, MISSING } from '../lib/format.ts';
-import { useT } from '../lib/i18n.tsx';
+import { useI18n } from '../lib/i18n.tsx';
 import { useSettings } from '../lib/settings-context.tsx';
+import {
+  classifyUsagePercent,
+  formatUsageCount,
+  formatUsd,
+  usageBarWidthPct,
+  usageTone,
+} from '../lib/tesla-usage-format.ts';
 import { usePolling } from '../lib/use-polling.ts';
 import { navigate, ROUTES } from '../router.ts';
 
@@ -28,15 +44,17 @@ interface StatsBundle {
   charges: Charge[];
   batteryDays: BatteryDay[];
   parking: ParkingSession[];
+  usage: TeslaUsage | null;
 }
 
 async function fetchStatsBundle(signal: AbortSignal): Promise<StatsBundle> {
-  const [socRes, tripsRes, chargesRes, batteryRes, parkingRes] = await Promise.all([
+  const [socRes, tripsRes, chargesRes, batteryRes, parkingRes, usageRes] = await Promise.all([
     apiGet('events', { signal: 'Soc', limit: 1000 }, signal),
     apiGet('trips', { limit: 1000 }, signal),
     apiGet('charges', { limit: 1000 }, signal),
     apiGet('battery', { limit: 365 }, signal).catch(() => ({ vin: '', days: [] })),
     apiGet('parking', { limit: 1000 }, signal).catch(() => ({ vin: '', sessions: [] })),
+    apiGet('usage', {}, signal).catch(() => null),
   ]);
   let events = socRes.events;
   if (events.length === 0) {
@@ -50,11 +68,126 @@ async function fetchStatsBundle(signal: AbortSignal): Promise<StatsBundle> {
     charges: chargesRes.charges,
     batteryDays: batteryRes.days,
     parking: parkingRes.sessions,
+    usage: usageRes,
   };
 }
 
+function usagePartLabelKey(kind: UsagePartKind) {
+  switch (kind) {
+    case 'streaming':
+      return 'stats.usageStreaming' as const;
+    case 'command':
+      return 'stats.usageCommands' as const;
+    case 'data':
+      return 'stats.usageDataRequests' as const;
+    case 'wake':
+      return 'stats.usageWakes' as const;
+  }
+}
+
+function TeslaUsageCard({ usage }: { usage: TeslaUsage | null }) {
+  const { locale, t } = useI18n();
+  const [expanded, setExpanded] = useState(false);
+
+  if (!usage) {
+    return (
+      <article class="card usage-card">
+        <div class="usage-card__static">
+          <div class="card__title">{t('stats.usageTitle')}</div>
+          <div class="usage-card__subline">{t('stats.usageUnavailable')}</div>
+        </div>
+      </article>
+    );
+  }
+
+  const localeTag = bcp47(locale);
+  const estimate = estimateUsage(usage);
+  const tone = usageTone(estimate.pct);
+  const widthPct = usageBarWidthPct(estimate.pct);
+  const pctDisplay = classifyUsagePercent(estimate.pct);
+
+  const summaryLine =
+    pctDisplay.kind === 'zero'
+      ? t('stats.usageEstimateZero')
+      : pctDisplay.kind === 'underOne'
+        ? t('stats.usageEstimateUnderOne')
+        : t('stats.usageEstimatePct', { pct: pctDisplay.value });
+
+  const creditText = formatUsd(TESLA_USAGE_PRICING.monthlyCreditUsd, localeTag);
+
+  return (
+    <article class="card usage-card">
+      <button
+        type="button"
+        class="usage-card__btn"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((prev) => !prev)}
+      >
+        <div class="usage-card__head">
+          <span class="card__title">{t('stats.usageTitle')}</span>
+          <svg
+            class={expanded ? 'usage-card__chevron usage-card__chevron--open' : 'usage-card__chevron'}
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <polyline points="6 9 12 15 18 9" />
+          </svg>
+        </div>
+
+        <div
+          class="usage-bar"
+          role="progressbar"
+          aria-valuenow={Math.round(estimate.pct)}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-label={t('stats.usageBarLabel')}
+        >
+          <div
+            class={`usage-bar__fill usage-bar__fill--${tone}`}
+            style={{ width: `${widthPct}%`, ...(widthPct > 0 ? { minWidth: '4px' } : {}) }}
+          />
+        </div>
+
+        <div class="usage-card__summary num">{summaryLine}</div>
+        <div class="usage-card__subline">{t('stats.usageSubline')}</div>
+      </button>
+
+      {expanded && (
+        <div class="usage-breakdown">
+          <div class="usage-breakdown__rows">
+            {estimate.parts.map((part) => (
+              <div key={part.kind} class="usage-breakdown__row">
+                <span class="usage-breakdown__label">{t(usagePartLabelKey(part.kind))}</span>
+                <span class="usage-breakdown__count num">{formatUsageCount(part.count, localeTag)}</span>
+                <span class="usage-breakdown__cost num">{formatUsd(part.costUsd, localeTag)}</span>
+              </div>
+            ))}
+          </div>
+
+          <div class="usage-breakdown__total">
+            <span>{t('stats.usageTotal')}</span>
+            <span class="usage-breakdown__total-val num">
+              <strong>{formatUsd(estimate.costUsd, localeTag)}</strong>{' '}
+              <span class="usage-breakdown__of">{t('stats.usageOfCredit', { credit: creditText })}</span>
+            </span>
+          </div>
+
+          <p class="usage-breakdown__note">{t('stats.usageNote')}</p>
+        </div>
+      )}
+    </article>
+  );
+}
+
 export function StatsView() {
-  const t = useT();
+  const { t } = useI18n();
   const { settings, chargeCosts } = useSettings();
   const { data, error, loading, refresh } = usePolling(fetchStatsBundle, 0);
   const [monthIdx, setMonthIdx] = useState(0);
@@ -100,6 +233,7 @@ export function StatsView() {
             <Skeleton height={220} />
             <Skeleton height={180} />
             <Skeleton height={180} />
+            <Skeleton height={96} />
           </div>
         )}
 
@@ -288,6 +422,8 @@ export function StatsView() {
             <Card title={t('stats.energyPerWeek')}>
               <BarChart buckets={weeklyKwh} unit="kWh" color="var(--ok)" emptyLabel={t('stats.noCharges12w')} />
             </Card>
+
+            <TeslaUsageCard usage={data.usage} />
           </div>
         )}
 

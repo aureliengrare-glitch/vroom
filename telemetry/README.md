@@ -114,7 +114,27 @@ Not streamed on purpose: `RouteLastUpdated` (documented by Tesla as broken and r
 
 ### Schema migrations
 
-All tables (`alerts`, `battery_days`) use `CREATE TABLE IF NOT EXISTS` and all new columns on `trips` (`dest_*`, `start_energy_kwh`, `end_energy_kwh`, `energy_used_kwh`, `wh_per_km`, `avg_speed_kmh`, `outside_temp_*`, `avg_outside_temp_c`) and `charges` (`charger_class`, `fast_charger_type`, `cable_type`, `avg_power_kw`, `power_*`, `peak_voltage_v`, `pack_voltage_v`, `pack_current_a`, `charge_amps`, `phases`) are added via additive, idempotent `ALTER TABLE ... ADD COLUMN` guarded by `PRAGMA table_info`. Existing rows are preserved with NULL in new columns.
+All tables (`alerts`, `battery_days`, `parking_sessions`, `sentry_events`, `trip_route_points`, `tesla_api_usage`) use `CREATE TABLE IF NOT EXISTS` and all new columns on `trips` (`dest_*`, `start_energy_kwh`, `end_energy_kwh`, `energy_used_kwh`, `wh_per_km`, `avg_speed_kmh`, `outside_temp_*`, `avg_outside_temp_c`, `assisted_*`) and `charges` (`charger_class`, `fast_charger_type`, `cable_type`, `avg_power_kw`, `power_*`, `peak_voltage_v`, `pack_voltage_v`, `pack_current_a`, `charge_amps`, `phases`) are added via additive, idempotent `ALTER TABLE ... ADD COLUMN` guarded by `PRAGMA table_info`. Existing rows are preserved with NULL in new columns.
+
+### Trip routes (`trip_route_points`) and startup backfill
+
+While a trip is open, each valid `Location` sample (finite coordinates in range, not invalid/null, not `0,0`) is appended to `trip_route_points(trip_id, seq, ts, lat, lon)`. At trip close, the route is finalized to include the final position, drop consecutive duplicates, and evenly downsample to at most 2,000 points per trip while keeping the first and last point.
+
+On ingestor startup, every trip with zero route points is backfilled inside a single transaction from `telemetry_events` `Location` rows within `[started_at - 2s, ended_at + 2s]` (using the current time for an open trip), scanning the existing `(vin, signal_name, ts)` index. Trips with no recorded `Location` samples in that window stay at zero points. The backfill is safely repeatable and does not modify `trips` or `telemetry_events`.
+
+When upgrading an existing deployment, rebuild and restart the `ingestor` container first (`docker compose up -d --build ingestor`) so the new tables are created and existing trip routes are backfilled before restarting Vroom. `fleet-telemetry`, `mosquitto`, and `caddy` do not need to be touched.
+
+### Tesla API usage counters (`tesla_api_usage`) and optional CLI
+
+`GET /usage` returns the current UTC calendar month's local usage counters: streaming signals counted from `telemetry_events` (excluding server-generated `connectivity`, keeping `alert:*` rows) plus any local `command`, `data`, or `wake` call counts stored in `tesla_api_usage(month, kind, count)`. The HTTP API stays strictly read-only.
+
+If your own scripts make Tesla Fleet API calls outside Vroom, you can optionally record them with the ingestor CLI subcommand (increments the current UTC month counter):
+
+```sh
+docker compose exec -T ingestor python3 /app/ingestor.py record-api-call wake 1
+docker compose exec -T ingestor python3 /app/ingestor.py record-api-call command 2
+docker compose exec -T ingestor python3 /app/ingestor.py record-api-call data 1
+```
 
 ## Tests
 
@@ -134,10 +154,14 @@ The ingestor exposes, on `127.0.0.1:8787` by default:
 - `GET /health`
 - `GET /latest`
 - `GET /trips`
+- `GET /trips/<id>/route` (ordered `[lon, lat, unix_seconds]` points for one trip; no VIN)
 - `GET /charges`
+- `GET /parking`
+- `GET /sentry`
 - `GET /alerts`
 - `GET /battery`
 - `GET /events?signal=Soc`
 - `GET /stats`
+- `GET /usage` (current UTC month streaming + recorded API call counts; no VIN)
 
 Point Vroom’s `UPSTREAM_URL` at this API (see [docs/DEPLOY.md](../docs/DEPLOY.md)).

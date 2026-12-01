@@ -133,29 +133,147 @@ body {
   }
 }
 
-/* Pull-to-refresh */
+/* Pull-to-refresh speedometer gauge (transform & opacity only; no animated height) */
 .ptr {
   position: relative;
+  --ptr-offset: 0px;
+  --ptr-opacity: 0;
 }
 
-.ptr__indicator {
-  height: 0;
-  overflow: hidden;
+.ptr__stage {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 56px;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: var(--muted);
-  transition:
-    height 160ms ease,
-    opacity 160ms ease;
-  opacity: 0;
+  pointer-events: none;
+  opacity: var(--ptr-opacity, 0);
+  transform: translate3d(0, calc(var(--ptr-offset, 0px) - 56px), 0);
 }
 
-.ptr__indicator--visible {
-  height: 28px;
+.ptr__content {
+  transform: none;
+}
+
+.ptr--pulling .ptr__stage,
+.ptr--ready .ptr__stage,
+.ptr--pulling .ptr__content,
+.ptr--ready .ptr__content {
+  will-change: transform;
+}
+
+.ptr--pulling .ptr__content,
+.ptr--ready .ptr__content,
+.ptr--loading .ptr__content,
+.ptr--retracting .ptr__content {
+  transform: translate3d(0, var(--ptr-offset, 0px), 0);
+}
+
+.ptr--loading .ptr__stage {
   opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    transform 180ms ease-out,
+    opacity 160ms ease-out;
+}
+
+.ptr--loading .ptr__content {
+  transform: translate3d(0, 56px, 0);
+  transition: transform 180ms ease-out;
+}
+
+.ptr--retracting .ptr__stage {
+  opacity: 0;
+  transform: translate3d(0, -56px, 0);
+  transition:
+    transform 250ms ease-out,
+    opacity 220ms ease-out;
+}
+
+.ptr--retracting .ptr__content {
+  transform: translate3d(0, 0, 0);
+  transition: transform 250ms ease-out;
+}
+
+.ptr-gauge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  height: 40px;
+}
+
+.ptr-gauge__svg {
+  display: block;
+  overflow: visible;
+}
+
+.ptr-gauge__ticks {
+  opacity: 0.42;
+}
+
+.ptr-gauge__track {
+  opacity: 0.2;
+}
+
+.ptr-gauge__arc {
+  stroke-dashoffset: calc(84.823 * (1 - var(--ptr-progress, var(--ptr-gauge-progress, 0))));
+}
+
+.ptr-gauge__glow {
+  opacity: 0;
+  transition: opacity 180ms ease-out;
+}
+
+.ptr-gauge--ready .ptr-gauge__glow,
+.ptr-gauge--loading .ptr-gauge__glow {
+  opacity: 1;
+}
+
+.ptr-gauge__needle {
+  transform-origin: 36px 35px;
+  transform: rotate(var(--ptr-angle, var(--ptr-gauge-angle, -90deg)));
+}
+
+.ptr-gauge--ready .ptr-gauge__needle {
+  transition: transform 160ms cubic-bezier(0.34, 1.45, 0.64, 1);
+}
+
+.ptr-gauge--retracting .ptr-gauge__needle {
+  transform: rotate(-90deg);
+  transition: transform 250ms ease-out;
+}
+
+.ptr-gauge--retracting .ptr-gauge__arc {
+  stroke-dashoffset: 84.823;
+  transition: stroke-dashoffset 250ms ease-out;
+}
+
+.ptr-gauge--loading .ptr-gauge__needle {
+  animation: ptrNeedleSweep 900ms ease-in-out infinite alternate;
+}
+
+.ptr-gauge--reduced .ptr-gauge__needle,
+.ptr-gauge--reduced .ptr-gauge__arc,
+.ptr-gauge--reduced .ptr-gauge__glow {
+  transition: none;
+}
+
+.ptr-gauge--reduced.ptr-gauge--loading .ptr-gauge__needle {
+  animation: none;
+  transform: rotate(90deg);
+}
+
+@keyframes ptrNeedleSweep {
+  from {
+    transform: rotate(-64deg);
+  }
+  to {
+    transform: rotate(64deg);
+  }
 }
 
 /* Haptic overlay wrapper for iOS <input type="checkbox" switch> */
@@ -2491,6 +2609,154 @@ body {
   gap: 8px;
 }
 
+/* Tesla API usage card at the bottom of Stats */
+.usage-card {
+  padding: 0;
+  overflow: hidden;
+}
+
+.usage-card__static {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.usage-card__btn {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  padding: 14px 16px;
+  cursor: pointer;
+  display: block;
+}
+
+.usage-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.usage-card__chevron {
+  color: var(--muted);
+  flex-shrink: 0;
+  transition: transform 160ms ease;
+}
+
+.usage-card__chevron--open {
+  transform: rotate(180deg);
+}
+
+.usage-bar {
+  position: relative;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+  margin-bottom: 10px;
+}
+
+.usage-bar__fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 260ms ease;
+}
+
+.usage-bar__fill--accent {
+  background: var(--accent);
+}
+
+.usage-bar__fill--warn {
+  background: var(--warn);
+}
+
+.usage-bar__fill--danger {
+  background: var(--danger);
+}
+
+.usage-card__summary {
+  font-size: 0.86rem;
+  font-weight: 500;
+  color: var(--text);
+  line-height: 1.35;
+}
+
+.usage-card__subline {
+  margin-top: 3px;
+  font-size: 0.74rem;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.usage-breakdown {
+  padding: 12px 16px 14px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.usage-breakdown__rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.usage-breakdown__row {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: baseline;
+  gap: 12px;
+  font-size: 0.82rem;
+}
+
+.usage-breakdown__label {
+  color: var(--text);
+}
+
+.usage-breakdown__count {
+  color: var(--muted);
+  text-align: right;
+}
+
+.usage-breakdown__cost {
+  color: var(--text);
+  font-weight: 500;
+  min-width: 58px;
+  text-align: right;
+}
+
+.usage-breakdown__total {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 0.84rem;
+}
+
+.usage-breakdown__total-val {
+  text-align: right;
+}
+
+.usage-breakdown__of {
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.usage-breakdown__note {
+  margin: 0;
+  font-size: 0.73rem;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
 /* Discreet build version footer */
 .app-version {
   margin: 18px 0 8px;
@@ -2501,25 +2767,36 @@ body {
 
 /* Respect prefers-reduced-motion: disable all non-essential motion */
 @media (prefers-reduced-motion: reduce) {
-  .view--enter,
-  .sheet-backdrop,
-  .sheet,
-  .skeleton,
-  .spin,
-  .boot-spinner {
-    animation: none;
-  }
-
   .battery-bar__fill,
+  .usage-bar__fill,
+  .usage-card__chevron,
   .card--tap,
   .btn,
   .segmented__btn,
   .filter-chip,
   .filter-option,
-  .ptr__indicator,
+  .ptr__stage,
+  .ptr__content,
+  .ptr-gauge__needle,
+  .ptr-gauge__arc,
+  .ptr-gauge__glow,
   .trip-map-toggle__icon,
   .ios-switch,
   .ios-switch::before {
     transition: none;
+  }
+
+  .view--enter,
+  .sheet-backdrop,
+  .sheet,
+  .skeleton,
+  .spin,
+  .boot-spinner,
+  .ptr-gauge--loading .ptr-gauge__needle {
+    animation: none;
+  }
+
+  .ptr-gauge--loading .ptr-gauge__needle {
+    transform: rotate(90deg);
   }
 }

@@ -627,6 +627,9 @@ describe('NotificationEngine (all 8 rules, quiet hours, dedupe, rate limit, priv
           if (endpoint === 'sentry') return { status: 200, body: JSON.stringify(sentryData) };
           return { status: 200, body: '{}' };
         },
+        async getTripRoute() {
+          return { status: 200, body: '{"trip_id":1,"points":[]}' };
+        },
       },
       settings,
       pushStore,

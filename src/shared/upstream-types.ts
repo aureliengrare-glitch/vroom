@@ -70,6 +70,22 @@ export interface TripsResponse {
   trips: Trip[];
 }
 
+/** Ordered [lon, lat, unix_seconds] samples for one trip (no VIN). */
+export interface TripRoute {
+  trip_id: number;
+  points: [number, number, number][];
+}
+
+/** Local monthly Tesla Fleet API usage counters for the current UTC calendar month (no VIN). */
+export interface TeslaUsage {
+  month: string;
+  streaming_signals: number;
+  commands: number;
+  data_requests: number;
+  wakes: number;
+  as_of: IsoUtc;
+}
+
 export type ChargerClass = 'supercharger' | 'dc' | 'ac';
 
 export interface Charge {
@@ -231,6 +247,7 @@ export const UPSTREAM_ENDPOINTS = [
   'battery',
   'parking',
   'sentry',
+  'usage',
 ] as const;
 export type UpstreamEndpoint = (typeof UPSTREAM_ENDPOINTS)[number];
 
@@ -245,6 +262,7 @@ export interface UpstreamResponseMap {
   battery: BatteryResponse;
   parking: ParkingResponse;
   sentry: SentryResponse;
+  usage: TeslaUsage;
 }
 
 /** Query parameters accepted by the upstream (and forwarded by the proxy after validation). */

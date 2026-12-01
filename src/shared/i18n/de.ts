@@ -3,6 +3,9 @@ import type { Messages } from './en.ts';
 export const de: Messages = {
   common: {
     retry: 'Erneut versuchen',
+    pullToRefresh: 'Zum Aktualisieren ziehen',
+    releaseToRefresh: 'Loslassen zum Aktualisieren',
+    refreshing: 'Wird aktualisiert',
     close: 'Schließen',
     closeSheet: 'Detailansicht schließen',
     refresh: 'Aktualisieren',
@@ -490,6 +493,23 @@ export const de: Messages = {
     weekPeriod: 'KW {week} · {date}',
     lineChartLabel: 'Liniendiagramm ({unit})',
     barChartLabel: 'Balkendiagramm ({unit})',
+    usageTitle: 'Tesla-API-Nutzung',
+    usageBarLabel: 'Geschätzter Anteil des monatlichen kostenlosen Tesla-API-Guthabens',
+    usageEstimatePct: 'Schätzung: etwa {pct} % des monatlichen Gratisguthabens',
+    usageEstimateZero: 'Schätzung: 0 % des monatlichen Gratisguthabens',
+    usageEstimateUnderOne: 'Schätzung: unter 1 % des monatlichen Gratisguthabens',
+    usageSubline: 'Dieser Monat, UTC. Maßgeblich ist die Tesla-Rechnung.',
+    usageShowBreakdown: 'Details anzeigen',
+    usageHideBreakdown: 'Details ausblenden',
+    usageStreaming: 'Streaming-Signale',
+    usageCommands: 'Befehle',
+    usageDataRequests: 'Datenabfragen',
+    usageWakes: 'Aufweckvorgänge',
+    usageTotal: 'Geschätzte Summe',
+    usageOfCredit: 'von {credit} Guthaben',
+    usageNote:
+      'Schätzung auf Basis der Aufzeichnungen dieses Servers. Aufrufe außerhalb von Vroom werden nicht gezählt.',
+    usageUnavailable: 'Nicht verfügbar',
   },
   settings: {
     title: 'Einstellungen',

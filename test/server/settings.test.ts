@@ -32,6 +32,10 @@ function authenticatedApp() {
         if (endpoint === 'battery') return { status: 200, body: JSON.stringify({ vin: VIN, days: [] }) };
         return { status: 200, body: JSON.stringify({}) };
       },
+      async getTripRoute(tripId) {
+        upstreamCalls.push(['tripRoute', tripId]);
+        return { status: 200, body: JSON.stringify({ trip_id: tripId, points: [] }) };
+      },
     },
   });
   deps.store.addPasskey({

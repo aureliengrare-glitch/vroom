@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { isAtHome } from '../../shared/charging.ts';
 import type { ParkingCause, ParkingSession, SentryEvent, SentryEventKind, Trip } from '../../shared/upstream-types.ts';
-import { apiGet } from '../api.ts';
+import { apiGet, apiGetTripRoute } from '../api.ts';
 import { HapticButton } from '../components/Haptic.tsx';
 import { PullToRefresh } from '../components/PullToRefresh.tsx';
 import { TripFiltersSheet } from '../components/TripFiltersSheet.tsx';
@@ -41,6 +41,7 @@ import {
   serializeTripFilters,
   type TripFilters,
 } from '../lib/trip-filters.ts';
+import { buildTripRouteGeometry, type LngLat, parseRoutePoints, type TripRouteGeometry } from '../lib/trip-route.ts';
 import { usePolling } from '../lib/use-polling.ts';
 import { navigate, ROUTES, type RoutePath, useLocationSearch } from '../router.ts';
 
@@ -87,6 +88,23 @@ function causeTone(cause: ParkingCause | null): BadgeTone {
   }
 }
 
+const TRIP_ROUTE_CACHE_MAX = 100;
+const tripRouteCache = new Map<number, LngLat[]>();
+
+function setCachedRoute(tripId: number, coords: LngLat[]): void {
+  if (tripRouteCache.has(tripId)) tripRouteCache.delete(tripId);
+  tripRouteCache.set(tripId, coords);
+  if (tripRouteCache.size > TRIP_ROUTE_CACHE_MAX) {
+    const oldest = tripRouteCache.keys().next().value;
+    if (oldest !== undefined) tripRouteCache.delete(oldest);
+  }
+}
+
+const EMPTY_FEATURE_COLLECTION = {
+  type: 'FeatureCollection' as const,
+  features: [],
+};
+
 function TripMiniMap({ trip }: { trip: Trip }) {
   const ref = useRef<HTMLDivElement | null>(null);
 
@@ -96,11 +114,21 @@ function TripMiniMap({ trip }: { trip: Trip }) {
     if (!el || startLat === null || startLon === null) return;
 
     // MapLibre order is [lng, lat].
-    const start: [number, number] = [startLon, startLat];
-    const end: [number, number] | null = endLat !== null && endLon !== null ? [endLon, endLat] : null;
+    const start: LngLat = [startLon, startLat];
+    const end: LngLat | null = endLat !== null && endLon !== null ? [endLon, endLat] : null;
     const destLat = trip.dest_lat ?? null;
     const destLon = trip.dest_lon ?? null;
-    const dest: [number, number] | null = destLat !== null && destLon !== null ? [destLon, destLat] : null;
+    const dest: LngLat | null = destLat !== null && destLon !== null ? [destLon, destLat] : null;
+    const isOpen = trip.status === 'open';
+
+    const cached = !isOpen ? (tripRouteCache.get(trip.id) ?? null) : null;
+    let geometry: TripRouteGeometry = buildTripRouteGeometry({
+      start,
+      end,
+      dest,
+      routeCoords: cached,
+      isOpen,
+    });
 
     const map = new maplibregl.Map({
       container: el,
@@ -112,7 +140,6 @@ function TripMiniMap({ trip }: { trip: Trip }) {
     });
 
     new maplibregl.Marker({ element: markerElement('trip-marker trip-marker--start') }).setLngLat(start).addTo(map);
-
     if (end) {
       new maplibregl.Marker({ element: markerElement('trip-marker trip-marker--end') }).setLngLat(end).addTo(map);
     }
@@ -120,38 +147,83 @@ function TripMiniMap({ trip }: { trip: Trip }) {
       new maplibregl.Marker({ element: markerElement('trip-marker trip-marker--dest') }).setLngLat(dest).addTo(map);
     }
 
-    if (end || dest) {
-      const bounds = new maplibregl.LngLatBounds().extend(start);
-      if (end) bounds.extend(end);
-      if (dest) bounds.extend(dest);
-      const frameTrip = () => {
-        const camera = map.cameraForBounds(bounds, { padding: 22, maxZoom: 15 });
-        if (camera) map.jumpTo(camera);
-      };
-      map.on('load', () => {
-        if (end) {
-          map.addSource('trip', {
-            type: 'geojson',
-            data: {
-              type: 'Feature',
-              properties: {},
-              geometry: { type: 'LineString', coordinates: [start, end] },
-            },
-          });
-          map.addLayer({
-            id: 'trip-line',
-            type: 'line',
-            source: 'trip',
-            paint: { 'line-color': '#2ec4b6', 'line-width': 2.5, 'line-opacity': 0.85, 'line-dasharray': [5, 5] },
-          });
-        }
-        frameTrip();
-        map.on('resize', frameTrip);
-      });
+    let loaded = false;
+    let cancelled = false;
+
+    const frameTrip = () => {
+      if (!loaded || !geometry.bounds) return;
+      const [[minLon, minLat], [maxLon, maxLat]] = geometry.bounds;
+      if (minLon === maxLon && minLat === maxLat) return;
+      const bounds = new maplibregl.LngLatBounds([minLon, minLat], [maxLon, maxLat]);
+      const camera = map.cameraForBounds(bounds, { padding: 22, maxZoom: 16 });
+      if (camera) map.jumpTo(camera);
+    };
+
+    const syncLayers = () => {
+      if (!loaded) return;
+      const data = geometry.feature ?? EMPTY_FEATURE_COLLECTION;
+      const existing = map.getSource('trip') as maplibregl.GeoJSONSource | undefined;
+      if (existing) {
+        existing.setData(data);
+      } else {
+        map.addSource('trip', { type: 'geojson', data });
+        map.addLayer({
+          id: 'trip-route-casing',
+          type: 'line',
+          source: 'trip',
+          layout: { 'line-join': 'round', 'line-cap': 'round', visibility: 'none' },
+          paint: { 'line-color': '#061312', 'line-width': 5.5, 'line-opacity': 0.85 },
+        });
+        map.addLayer({
+          id: 'trip-route-line',
+          type: 'line',
+          source: 'trip',
+          layout: { 'line-join': 'round', 'line-cap': 'round', visibility: 'none' },
+          paint: { 'line-color': '#2ec4b6', 'line-width': 3, 'line-opacity': 0.95 },
+        });
+        map.addLayer({
+          id: 'trip-fallback-line',
+          type: 'line',
+          source: 'trip',
+          layout: { 'line-join': 'round', 'line-cap': 'round', visibility: 'none' },
+          paint: { 'line-color': '#2ec4b6', 'line-width': 2.5, 'line-opacity': 0.85, 'line-dasharray': [5, 5] },
+        });
+      }
+
+      const showRoute = geometry.mode === 'route' ? 'visible' : 'none';
+      const showFallback = geometry.mode === 'fallback' ? 'visible' : 'none';
+      map.setLayoutProperty('trip-route-casing', 'visibility', showRoute);
+      map.setLayoutProperty('trip-route-line', 'visibility', showRoute);
+      map.setLayoutProperty('trip-fallback-line', 'visibility', showFallback);
+      frameTrip();
+    };
+
+    map.on('load', () => {
+      loaded = true;
+      syncLayers();
+      map.on('resize', frameTrip);
+    });
+
+    let controller: AbortController | null = null;
+    if (!isOpen && cached === null) {
+      controller = new AbortController();
+      apiGetTripRoute(trip.id, controller.signal)
+        .then((res) => {
+          if (cancelled) return;
+          const coords = parseRoutePoints(res.points);
+          setCachedRoute(trip.id, coords);
+          geometry = buildTripRouteGeometry({ start, end, dest, routeCoords: coords, isOpen: false });
+          syncLayers();
+        })
+        .catch(() => {
+          // Quietly keep the dashed straight-line fallback on fetch failure or abort.
+        });
     }
 
     const raf = requestAnimationFrame(() => map.resize());
     return () => {
+      cancelled = true;
+      controller?.abort();
       cancelAnimationFrame(raf);
       map.remove();
     };

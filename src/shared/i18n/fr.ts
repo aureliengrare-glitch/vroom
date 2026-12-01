@@ -3,6 +3,9 @@ import type { Messages } from './en.ts';
 export const fr: Messages = {
   common: {
     retry: 'Réessayer',
+    pullToRefresh: 'Tirer pour actualiser',
+    releaseToRefresh: 'Relâcher pour actualiser',
+    refreshing: 'Actualisation',
     close: 'Fermer',
     closeSheet: 'Fermer la fiche',
     refresh: 'Actualiser',
@@ -492,6 +495,23 @@ export const fr: Messages = {
     weekPeriod: 'Sem. {week} · {date}',
     lineChartLabel: 'Graphique en courbe ({unit})',
     barChartLabel: 'Graphique en barres ({unit})',
+    usageTitle: 'Utilisation de l’API Tesla',
+    usageBarLabel: 'Part estimée du crédit mensuel gratuit de l’API Tesla',
+    usageEstimatePct: 'Estimation : environ {pct} % du crédit mensuel gratuit',
+    usageEstimateZero: 'Estimation : 0 % du crédit mensuel gratuit',
+    usageEstimateUnderOne: 'Estimation : moins de 1 % du crédit mensuel gratuit',
+    usageSubline: 'Ce mois-ci, UTC. La facture Tesla fait foi.',
+    usageShowBreakdown: 'Voir le détail',
+    usageHideBreakdown: 'Masquer le détail',
+    usageStreaming: 'Signaux en continu',
+    usageCommands: 'Commandes',
+    usageDataRequests: 'Requêtes de données',
+    usageWakes: 'Réveils',
+    usageTotal: 'Total estimé',
+    usageOfCredit: 'sur {credit} de crédit',
+    usageNote:
+      'Estimation basée sur ce que ce serveur a enregistré. Les appels faits hors de Vroom ne sont pas comptés.',
+    usageUnavailable: 'Indisponible',
   },
   settings: {
     title: 'Réglages',

@@ -21,11 +21,19 @@ export const ALLOWED_QUERY: Record<UpstreamEndpoint, readonly (keyof UpstreamQue
   battery: ['vin', 'limit'],
   parking: ['vin', 'limit'],
   sentry: ['vin', 'limit'],
+  usage: [],
 };
 
 export const VIN_PATTERN = /^[A-HJ-NPR-Z0-9]{17}$/;
 export const SIGNAL_PATTERN = /^[A-Za-z0-9_:.-]{1,64}$/;
 const INTEGER_PATTERN = /^\d+$/;
+const POSITIVE_INT_PATTERN = /^[1-9]\d*$/;
+
+export function parsePositiveSafeInt(raw: string): number | null {
+  if (!POSITIVE_INT_PATTERN.test(raw)) return null;
+  const num = Number(raw);
+  return Number.isSafeInteger(num) && num > 0 ? num : null;
+}
 
 export type QueryValidation = { ok: true; query: UpstreamQuery } | { ok: false; reason: string };
 
@@ -78,6 +86,31 @@ export function validateQuery(endpoint: UpstreamEndpoint, params: URLSearchParam
  */
 export function proxyRoutes(upstream: UpstreamClient): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
+
+  app.get('/trips/:id/route', async (c) => {
+    const tripId = parsePositiveSafeInt(c.req.param('id'));
+    if (tripId === null) {
+      return c.json({ error: 'bad_request' }, 400);
+    }
+
+    const url = new URL(c.req.url);
+    if (url.searchParams.size > 0) {
+      return c.json({ error: 'bad_request' }, 400);
+    }
+
+    try {
+      const result = await upstream.getTripRoute(tripId);
+      c.header('Content-Type', 'application/json; charset=utf-8');
+      return c.body(result.body, result.status as ContentfulStatusCode);
+    } catch (err) {
+      if (err instanceof UpstreamError) {
+        return c.json({ error: 'upstream_unavailable' }, 502);
+      }
+      throw err;
+    }
+  });
+
+  app.all('/trips/:id/route', (c) => c.json({ error: 'bad_request' }, 405));
 
   app.get('/:endpoint', async (c) => {
     const endpoint = c.req.param('endpoint');

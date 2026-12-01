@@ -11,7 +11,7 @@ import {
   type SettingsPatch,
   type SettingsResponse,
 } from '../shared/settings.ts';
-import type { UpstreamEndpoint, UpstreamQuery, UpstreamResponseMap } from '../shared/upstream-types.ts';
+import type { TripRoute, UpstreamEndpoint, UpstreamQuery, UpstreamResponseMap } from '../shared/upstream-types.ts';
 
 export class UnauthenticatedError extends Error {
   override name = 'UnauthenticatedError';
@@ -66,6 +66,18 @@ export async function apiGet<E extends UpstreamEndpoint>(
   if (res.status === 401) handleUnauthorized();
   if (!res.ok) throw new ApiError(res.status, `GET /api/${endpoint} -> ${res.status}`);
   return (await res.json()) as UpstreamResponseMap[E];
+}
+
+/** Lazy GET for one trip's recorded route polyline: /api/trips/:id/route. */
+export async function apiGetTripRoute(tripId: number, signal?: AbortSignal): Promise<TripRoute> {
+  const res = await fetch(`/api/trips/${tripId}/route`, {
+    credentials: 'same-origin',
+    headers: { Accept: 'application/json' },
+    ...(signal ? { signal } : {}),
+  });
+  if (res.status === 401) handleUnauthorized();
+  if (!res.ok) throw new ApiError(res.status, `GET /api/trips/${tripId}/route -> ${res.status}`);
+  return (await res.json()) as TripRoute;
 }
 
 /** Read owner settings and per-session manual charge cost overrides. */
