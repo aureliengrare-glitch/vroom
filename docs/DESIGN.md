@@ -1,4 +1,4 @@
-# Vroom v0.7.0 — UI & UX Design
+# Vroom v0.8.0 - UI & UX Design
 
 Short, opinionated design spec for Vroom's iOS-first PWA experience (Tesla vehicles only). Designed primarily for an installed iPhone Home Screen PWA (portrait, one-handed thumb reach, `en-GB` / EU metric defaults), with clean scaling to desktop viewports.
 
@@ -14,11 +14,12 @@ Short, opinionated design spec for Vroom's iOS-first PWA experience (Tesla vehic
 | **Map**      | `/map`      | `/map?sentry=<id>`           | Full-bleed vector map with live car marker, toggleable Sentry event pins, recenter                                          |
 | **Trips**    | `/trips`    | `/parking`, `/sentry`        | Activity history segmented into **Drives** (with filters, offline country & assisted km), **Parking** drain, **Sentry** log |
 | **Charging** | `/charging` | `/charges` (alias)           | Charging history, charger-type badges, power/electrical details & costs                                                     |
-| **Stats**    | `/stats`    | —                            | Monthly KPIs (incl. assisted km when present), parking drain breakdown, battery health                                      |
+| **Stats**    | `/stats`    | —                            | Monthly KPIs (incl. assisted km when present), parking drain breakdown, battery health, Tesla API usage bar                 |
 
 - **Why Parking & Sentry live under the Trips tab**: Keeping the bottom bar at 5 tabs preserves iOS HIG thumb targets and visual balance. Drives, parked intervals between drives/charges, and Sentry triggers while parked are all chronological vehicle activity. A top iOS `SegmentedControl` (**Drives** | **Parking** | **Sentry**) mirrors Charging's filter bar, while dedicated SPA routes (`/parking`, `/sentry`, `/sentry?event=<id>`, `/sentry?parking=<id>`) make push notification deep links direct and bookmarkable while keeping the Trips tab highlighted.
 - **Trips — Drives filters (`/trips`)**: On the Drives segment only, a **Filters** icon button sits in the page header next to Refresh (44px `icon-btn` target, haptic, active-count badge) and opens the bottom `Sheet`. The button is hidden on Parking and Sentry. There is no standing chip row: when filters or a non-default sort are active, the header subtitle switches from `86 trips` to `12 of 86 trips · Clear`. The sheet opens with quick presets (**7 days**, **30 days**, and **Home** when Home is configured in Settings), then groups Sort, Period (including custom inclusive from/to dates in `TIME_ZONE`), Duration, Distance, Day (weekday/weekend), Time of day (day `07:00–19:00` / night), Efficiency, Assisted driving (hidden when absent), Home, Country (computed 100% offline from bundled boundaries, displayed via `Intl.DisplayNames`), Outside temperature, and Highway, with sticky **Reset** and **Apply** buttons. All filter and sort state is persisted in `/trips` URL query parameters (`range`, `from`, `to`, `duration`, `distance`, `when`, `light`, `efficiency`, `assisted`, `place`, `country`, `temp`, `highway`, `sort`) so reloads and iOS back navigation preserve the view.
 - **Settings (`/settings`)** is reached from a gear button in the **Car** header (iOS pattern), not a 6th tab. Includes a **Language** picker (Automatic follows the device, plus English, Français, Español, Deutsch, Italiano, Português, Nederlands, and Polski), the **Notifications** group (`/settings#notifications`), charging prices, Home location, tire threshold, Haptics toggle, and account controls (backup passkey, sign out).
+- **Stats - Tesla API usage card (`/stats`)**: A calm, compact card sits at the very bottom of Stats (below the weekly energy chart, above the build version footer). It shows a slim horizontal progress bar (`role="progressbar"`, teal under 80%, amber 80-99%, red at 100% and above, width clamped to 100%) with one localized estimate line (e.g. `"Estimate: about 6% of the monthly free credit"`, or `"less than 1%"` for tiny positive usage) and a muted UTC/invoice disclaimer. Tapping the card expands a breakdown of Streaming signals, Commands, Data requests, and Wakes with locale-formatted counts and USD amounts, total against the $10.00 monthly credit, and a short note explaining that calls made outside Vroom are not counted. Errors stay quiet (muted `"Unavailable"` line, never a toast).
 - **Backward compatibility**: `/charges` remains registered in both the server SPA fallback and client router, automatically aliasing/redirecting to `/charging` without losing bookmarks or Home Screen deep links. `/login` and `/setup` remain unchanged.
 
 ### Car Screen (Home)
@@ -87,10 +88,10 @@ Dark mode is the default (`:root`, true-black-inspired canvas `#000000` with `#1
 
 - **View transitions**: Tab and Settings navigation calls `document.startViewTransition()` when supported (subtle `180ms` cross-fade), falling back to a `180ms` CSS opacity/4px vertical entrance animation (`cubic-bezier(0.22, 1, 0.36, 1)`).
 - **Detail sheets**: Slide up from the bottom over a translucent scrim (`220ms`), dismissible by backdrop tap, close button, or `Escape`.
-- **Pull-to-refresh**: Available on scrollable views (Car, Trips, Charging, Stats) when scrolled to top (`scrollTop <= 0`). Uses damped pull distance up to 64px, showing a subtle pull indicator before triggering refresh.
+- **Pull-to-refresh**: Available on scrollable views (Car, Trips, Charging, Stats) when scrolled to top (`scrollY <= 0`). Uses damped pull distance (`0.45x`, trigger at `56 px`, max `76 px`) to raise a semicircular speedometer needle from left (`-90 deg`) to right (`+90 deg`, with a slight overshoot and soft teal glow in the ready state). Release holds the sweeping loading gauge for at least `600 ms` before retracting smoothly over `250 ms`. Animations use `transform` and `opacity` only (updated via `requestAnimationFrame` + CSS custom properties), and pulls starting inside interactive chart containers are ignored so horizontal chart scrubbing and vertical scrolling remain unaffected. Under `prefers-reduced-motion: reduce`, the needle sweep, overshoot, and retract transitions are disabled in favor of a static filled gauge and instant reset.
 - **Loading**: Shimmer skeleton blocks matching card proportions instead of centered spinners (except initial unmounted auth boot).
 - **Numbers**: Tabular numerals with no animated number-rolling (avoids jitter on 30 s telemetry polls).
-- **Reduced motion**: `@media (prefers-reduced-motion: reduce)` disables view transitions, shimmer animations, sheet slide transitions, pull-to-refresh spring animations, and spinner rotations.
+- **Reduced motion**: `@media (prefers-reduced-motion: reduce)` disables view transitions, shimmer animations, sheet slide transitions, pull-to-refresh needle sweep and retract transitions, and spinner rotations.
 
 ---
 
@@ -116,7 +117,7 @@ Dark mode is the default (`:root`, true-black-inspired canvas `#000000` with `#1
 
 - **Used sparingly**: tab bar switches, Settings segmented controls & switches, primary buttons (Save Settings, Refresh, Apply cost override), and opening/closing Car detail sheets.
 - **Not used**: passive scrolling, minor inline text links, or every list row expand.
-- **Limitation on iOS 26.5+**: Pull-to-refresh completion and asynchronous error responses happen after a gesture/network `await`, so they **cannot** play a haptic tick on iOS; they trigger `navigator.vibrate` on Android only and are silent on iOS.
+- **Limitation on iOS 26.5+**: Pull-to-refresh threshold crossing, pull-to-refresh release (`touchmove`/`touchend`), and asynchronous error responses are not direct trusted taps on a native switch, so they **cannot** play a haptic tick on iPhone PWAs; they trigger `navigator.vibrate` on Android Chrome only and stay silent on iOS.
 
 ---
 
