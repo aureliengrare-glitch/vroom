@@ -1,6 +1,9 @@
 node_modules/
 dist/
-data/
+data/*
+!data/geonames/
+data/geonames/*
+!data/geonames/cities500.sqlite.gz
 .env
 *.log
 coverage/

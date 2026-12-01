@@ -9,6 +9,9 @@ import {
   type Place,
   placeCircleGeoJson,
   placeDisplayName,
+  resolveChargeLocationBadge,
+  resolvePlaceLabel,
+  resolveTripPlaceLabels,
 } from '../../src/shared/places.ts';
 import { DEFAULT_SETTINGS } from '../../src/shared/settings.ts';
 import type { Charge, ParkingSession, SentryEvent, Trip } from '../../src/shared/upstream-types.ts';
@@ -115,5 +118,103 @@ describe('matchPlace and overlap tie-breaking', () => {
     expect(ring).toHaveLength(25);
     expect(ring[0]?.[0]).toBeCloseTo(ring[24]?.[0] ?? 0, 8);
     expect(ring[0]?.[1]).toBeCloseTo(ring[24]?.[1] ?? 0, 8);
+  });
+});
+
+describe('place + offline locality display priority', () => {
+  const VALENCIA_PT = { lat: 39.47, lon: -0.377 };
+
+  it('always prefers a named place overlapping a city center over the server locality', () => {
+    const homeInValencia = makePlace({
+      id: 1,
+      kind: 'home',
+      name: 'Maison',
+      icon: 'home',
+      ...VALENCIA_PT,
+      radiusM: 200,
+    });
+    const workInMadrid = makePlace({
+      id: 2,
+      name: 'Office',
+      icon: 'work',
+      lat: 40.4168,
+      lon: -3.7038,
+      radiusM: 200,
+    });
+
+    // Named place overlapping Valencia city center wins over locality "Valencia"
+    expect(resolvePlaceLabel(homeInValencia, 'Home', 'Valencia', 'Fallback')).toBe('Maison');
+    expect(resolvePlaceLabel(workInMadrid, 'Home', 'Madrid', 'Fallback')).toBe('Office');
+
+    // No named place -> server locality wins over existing fallback
+    expect(resolvePlaceLabel(null, 'Home', 'Valencia', 'Fallback')).toBe('Valencia');
+
+    // No named place and null/blank locality -> existing fallback wins
+    expect(resolvePlaceLabel(null, 'Home', null, 'Fallback')).toBe('Fallback');
+    expect(resolvePlaceLabel(null, 'Home', '   ', 'Fallback')).toBe('Fallback');
+    expect(resolvePlaceLabel(null, 'Home', null, null)).toBeNull();
+  });
+
+  it('resolves trip start/end labels with named place > locality > null (for dest_name/date fallback)', () => {
+    const home = makePlace({ id: 1, kind: 'home', name: null, icon: 'home', ...HOME_PT });
+    const places = [home];
+
+    // Home -> unnamed arrival in Valencia
+    const resolved = resolveTripPlaceLabels(
+      {
+        start_lat: HOME_PT.lat,
+        start_lon: HOME_PT.lon,
+        end_lat: VALENCIA_PT.lat,
+        end_lon: VALENCIA_PT.lon,
+        start_locality: 'Madrid',
+        end_locality: 'Valencia',
+      },
+      places,
+      'Maison',
+    );
+    expect(resolved.startPlace?.id).toBe(1);
+    expect(resolved.endPlace).toBeNull();
+    expect(resolved.startLabel).toBe('Maison');
+    expect(resolved.endLabel).toBe('Valencia');
+
+    // Neither named place nor locality (e.g. > 15 km offshore)
+    const offshore = resolveTripPlaceLabels(
+      {
+        start_lat: 38.0,
+        start_lon: 2.0,
+        end_lat: 38.1,
+        end_lon: 2.1,
+        start_locality: null,
+        end_locality: null,
+      },
+      places,
+      'Maison',
+    );
+    expect(offshore.startLabel).toBeNull();
+    expect(offshore.endLabel).toBeNull();
+  });
+
+  it('resolves charging location badge with named place > locality > none', () => {
+    const home = makePlace({ id: 1, kind: 'home', name: null, icon: 'home', ...HOME_PT });
+    const work = makePlace({ id: 2, name: 'Work', icon: 'work', ...WORK_PT });
+
+    // Named place wins over locality
+    expect(resolveChargeLocationBadge(work, 'Home', 'Madrid', 'ac_other', 'Other AC')).toEqual({
+      kind: 'place',
+      place: work,
+      label: 'Work',
+    });
+
+    // Home place matching Home class suppresses duplicate badge without falling back to locality
+    expect(resolveChargeLocationBadge(home, 'Home', 'Madrid', 'home', 'Home')).toBeNull();
+
+    // Unnamed Supercharger falls back to server locality
+    expect(resolveChargeLocationBadge(null, 'Home', 'Valencia', 'supercharger', 'Supercharger')).toEqual({
+      kind: 'locality',
+      label: 'Valencia',
+    });
+
+    // Unnamed with no locality returns null
+    expect(resolveChargeLocationBadge(null, 'Home', null, 'dc', 'DC fast')).toBeNull();
   });
 });

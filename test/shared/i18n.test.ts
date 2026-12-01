@@ -54,6 +54,8 @@ describe('i18n catalogs', () => {
       for (const [k, v] of Object.entries(catalogs[locale].places)) {
         expect(v, `${locale}.places.${k}`).not.toMatch(forbidden);
       }
+      expect(catalogs[locale].settings.geonamesCredit, `${locale}.settings.geonamesCredit`).toContain('{source}');
+      expect(catalogs[locale].settings.geonamesCredit, `${locale}.settings.geonamesCredit`).not.toMatch(forbidden);
       expect(catalogs[locale].push.testTitle, `${locale}.push.testTitle`).toBe('Vroom');
     }
   });

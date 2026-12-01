@@ -669,6 +669,7 @@ export const it: Messages = {
     unpluggedBelowSoc: 'Scollegata sotto il livello di carica (%)',
     always: 'Sempre',
     quietHoursTz: 'Ore silenziose ({tz})',
+    geonamesCredit: 'Nomi di luoghi da {source} (CC BY 4.0).',
   },
   alerts: {
     TirePressureLow: 'Pressione pneumatici bassa',

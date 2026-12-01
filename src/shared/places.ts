@@ -190,6 +190,69 @@ export function matchSentryPlace(event: Pick<SentryEvent, 'lat' | 'lon'>, places
   return matchPlace(event.lat, event.lon, places);
 }
 
+/**
+ * Resolve a display label for a coordinate with strict priority:
+ *   1. matched named place (custom name or localized Home fallback)
+ *   2. server-provided offline locality (city/village)
+ *   3. existing fallback (ingestor place_name, etc.)
+ */
+export function resolvePlaceLabel(
+  place: Pick<Place, 'kind' | 'name'> | null,
+  homeFallback: string,
+  locality: string | null | undefined,
+  fallback: string | null = null,
+): string | null {
+  if (place) return placeDisplayName(place, homeFallback);
+  const loc = locality?.trim();
+  if (loc) return loc;
+  const fb = fallback?.trim();
+  if (fb) return fb;
+  return null;
+}
+
+/** Resolve matched places and display labels (named place > offline locality) for a trip's endpoints. */
+export function resolveTripPlaceLabels(
+  trip: Pick<Trip, 'start_lat' | 'start_lon' | 'end_lat' | 'end_lon' | 'start_locality' | 'end_locality'>,
+  places: readonly Place[],
+  homeFallback: string,
+): { startPlace: Place | null; endPlace: Place | null; startLabel: string | null; endLabel: string | null } {
+  const { start: startPlace, end: endPlace } = matchTripPlaces(trip, places);
+  return {
+    startPlace,
+    endPlace,
+    startLabel: resolvePlaceLabel(startPlace, homeFallback, trip.start_locality),
+    endLabel: resolvePlaceLabel(endPlace, homeFallback, trip.end_locality),
+  };
+}
+
+export type ChargeLocationBadge =
+  | { kind: 'place'; place: Place; label: string }
+  | { kind: 'locality'; label: string }
+  | null;
+
+/**
+ * Resolve the optional location badge on a charging card:
+ *   1. matched named place (suppressed when it duplicates the Home charger-class badge)
+ *   2. else server-provided offline locality
+ *   3. else null
+ */
+export function resolveChargeLocationBadge(
+  matchedPlace: Place | null,
+  homeFallback: string,
+  locality: string | null | undefined,
+  chargerClass: string | null,
+  chargerClassText: string | null,
+): ChargeLocationBadge {
+  if (matchedPlace) {
+    const label = placeDisplayName(matchedPlace, homeFallback);
+    if (chargerClass === 'home' && label === chargerClassText) return null;
+    return { kind: 'place', place: matchedPlace, label };
+  }
+  const loc = locality?.trim();
+  if (loc) return { kind: 'locality', label: loc };
+  return null;
+}
+
 /** Build a GeoJSON Polygon approximating a circle of `radiusM` metres around (lat, lon). */
 export function placeCircleGeoJson(lat: number, lon: number, radiusM: number, steps = 48) {
   const coords: [number, number][] = [];

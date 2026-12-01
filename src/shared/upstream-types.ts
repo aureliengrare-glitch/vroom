@@ -1,6 +1,7 @@
 /**
  * Response shapes of the read-only telemetry ingestor API (UPSTREAM_URL, default http://127.0.0.1:8787).
- * The dashboard server proxies these bodies unchanged under /api/*, so the browser sees the same types.
+ * The dashboard server proxies these under /api/*, enriching trips, charges, parking, and sentry with
+ * offline server-side locality labels (`start_locality`, `end_locality`, `locality`).
  *
  * Conventions:
  * - Timestamps are UTC ISO-8601 strings.
@@ -63,6 +64,10 @@ export interface Trip {
   assisted_pct?: number | null;
   /** 1 when MilesSinceReset/SelfDrivingMilesSinceReset decreased during the trip, 0 otherwise. */
   assisted_reset_detected?: number | null;
+  /** Offline city/village label enriched by the dashboard server (nearest within 15 km, else null). */
+  start_locality?: string | null;
+  /** Offline city/village label enriched by the dashboard server (nearest within 15 km, else null). */
+  end_locality?: string | null;
 }
 
 export interface TripsResponse {
@@ -114,6 +119,8 @@ export interface Charge {
   pack_current_a?: number | null;
   charge_amps?: number | null;
   phases?: number | null;
+  /** Offline city/village label enriched by the dashboard server (nearest within 15 km, else null). */
+  locality?: string | null;
 }
 
 export interface ChargesResponse {
@@ -189,6 +196,8 @@ export interface ParkingSession {
   likely_cause: ParkingCause | null;
   status: RecordStatus;
   sentry_events_count: number;
+  /** Offline city/village label enriched by the dashboard server (nearest within 15 km, else null). */
+  locality?: string | null;
 }
 
 export interface ParkingResponse {
@@ -208,6 +217,8 @@ export interface SentryEvent {
   lat: number | null;
   lon: number | null;
   parking_session_id: number | null;
+  /** Offline city/village label enriched by the dashboard server (nearest within 15 km, else null). */
+  locality?: string | null;
 }
 
 export interface SentryResponse {

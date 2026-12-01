@@ -6,6 +6,8 @@ import {
   type UpstreamEndpoint,
   type UpstreamQuery,
 } from '../../shared/upstream-types.ts';
+import { enrichProxyBody } from '../geonames/enrich.ts';
+import { createEmptyGazetteer, type Gazetteer } from '../geonames/gazetteer.ts';
 import type { AppEnv } from '../http/env.ts';
 import { type UpstreamClient, UpstreamError } from './upstream.ts';
 
@@ -84,8 +86,10 @@ export function validateQuery(endpoint: UpstreamEndpoint, params: URLSearchParam
  * applied to every /api/* response by the app-level wrapper in app.ts).
  * Upstream failure -> 502 {error:"upstream_unavailable"}.
  */
-export function proxyRoutes(upstream: UpstreamClient): Hono<AppEnv> {
+export function proxyRoutes(upstream: UpstreamClient, gazetteer: Gazetteer = createEmptyGazetteer()): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
+  const lookupLocality = (lat: number | null | undefined, lon: number | null | undefined) =>
+    gazetteer.lookupLocality(lat, lon);
 
   app.get('/trips/:id/route', async (c) => {
     const tripId = parsePositiveSafeInt(c.req.param('id'));
@@ -126,8 +130,12 @@ export function proxyRoutes(upstream: UpstreamClient): Hono<AppEnv> {
 
     try {
       const result = await upstream.get(endpoint, validated.query);
+      const body =
+        result.status >= 200 && result.status < 300
+          ? enrichProxyBody(endpoint, result.body, lookupLocality)
+          : result.body;
       c.header('Content-Type', 'application/json; charset=utf-8');
-      return c.body(result.body, result.status as ContentfulStatusCode);
+      return c.body(body, result.status as ContentfulStatusCode);
     } catch (err) {
       if (err instanceof UpstreamError) {
         return c.json({ error: 'upstream_unavailable' }, 502);

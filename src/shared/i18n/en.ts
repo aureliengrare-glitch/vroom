@@ -667,6 +667,7 @@ export const en = {
     unpluggedBelowSoc: 'Unplugged below SoC (%)',
     always: 'Always',
     quietHoursTz: 'Quiet hours ({tz})',
+    geonamesCredit: 'Place names from {source} (CC BY 4.0).',
   },
   alerts: {
     TirePressureLow: 'Low tire pressure',

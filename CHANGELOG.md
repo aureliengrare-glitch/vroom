@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Public product site at [usevroom.app](https://usevroom.app).
 
+## [0.9.2] - 2026-12-01
+
+### Added
+
+- Trip, charging, parking, and Sentry labels fall back to the nearest city or village within 15 km when no named place matches, worldwide and fully offline on the server using bundled GeoNames data (CC BY 4.0). Named places always take priority.
+
 ## [0.9.1] - 2026-12-01
 
 ### Removed
@@ -175,7 +181,8 @@ First public release of Vroom, a self-hosted dashboard for Tesla vehicles only. 
 - Passkey sign-in (Face ID) for a single owner.
 - An installable app you host yourself.
 
-[Unreleased]: https://github.com/iamaurelien/vroom/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/iamaurelien/vroom/compare/v0.9.2...HEAD
+[0.9.2]: https://github.com/iamaurelien/vroom/releases/tag/v0.9.2
 [0.9.1]: https://github.com/iamaurelien/vroom/releases/tag/v0.9.1
 [0.9.0]: https://github.com/iamaurelien/vroom/releases/tag/v0.9.0
 [0.8.0]: https://github.com/iamaurelien/vroom/releases/tag/v0.8.0

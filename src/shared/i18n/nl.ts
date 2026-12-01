@@ -667,6 +667,7 @@ export const nl: Messages = {
     unpluggedBelowSoc: 'Niet aangesloten onder laadniveau (%)',
     always: 'Altijd',
     quietHoursTz: 'Stille uren ({tz})',
+    geonamesCredit: 'Plaatsnamen van {source} (CC BY 4.0).',
   },
   alerts: {
     TirePressureLow: 'Lage bandenspanning',

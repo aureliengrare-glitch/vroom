@@ -670,6 +670,7 @@ export const fr: Messages = {
     unpluggedBelowSoc: 'Débranchée sous le niveau de charge (%)',
     always: 'Toujours',
     quietHoursTz: 'Heures silencieuses ({tz})',
+    geonamesCredit: 'Noms de lieux issus de {source} (CC BY 4.0).',
   },
   alerts: {
     TirePressureLow: 'Pression des pneus basse',

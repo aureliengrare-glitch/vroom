@@ -17,6 +17,12 @@ describe('loadConfig', () => {
     expect(c.ownerDisplayName).toBe('Owner');
     expect(c.locale).toBe('en-US');
     expect(c.timeZone).toBe('UTC');
+    expect(c.geonamesPath).toBe('/app/gazetteer/cities500.sqlite');
+  });
+
+  it('allows overriding GEONAMES_PATH', () => {
+    const c = loadConfig({ GEONAMES_PATH: './data/geonames/cities500.sqlite.gz' });
+    expect(c.geonamesPath).toBe('./data/geonames/cities500.sqlite.gz');
   });
 
   it('enables secure cookies for an https origin', () => {

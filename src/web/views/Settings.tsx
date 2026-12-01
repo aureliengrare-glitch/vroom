@@ -891,7 +891,30 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
         </div>
       </Card>
 
-      <footer class="app-version">Vroom v{__APP_VERSION__} · Tesla vehicles only</footer>
+      <footer class="app-version">
+        <div>Vroom v{__APP_VERSION__} · Tesla vehicles only</div>
+        <div class="app-version__credit">
+          {t('settings.geonamesCredit')
+            .split('{source}')
+            .map((part, idx) =>
+              idx === 0 ? (
+                part
+              ) : (
+                <span key={idx}>
+                  <a
+                    class="app-version__link"
+                    href="https://www.geonames.org/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    GeoNames
+                  </a>
+                  {part}
+                </span>
+              ),
+            )}
+        </div>
+      </footer>
 
       <PlaceFormSheet
         open={placeSheet.open}
