@@ -11,6 +11,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Public product site at [usevroom.app](https://usevroom.app).
 
+## [0.9.0] - 2026-12-01
+
+### Added
+
+- Named places beyond Home (such as Work, School, or Supermarket), with a fixed set of icons and custom radius.
+- A Place manager in Settings with an interactive map picker, radius preview circle, and "Use car position".
+- Trips show "A -> B" place names on cards, can be filtered by any saved place (from, to, or either end), and let you save an unnamed trip start or arrival as a place.
+- Charging shows the matched place name next to the charger class badge and adds a filter by place.
+- Parking and Sentry rows show matched place names and can be filtered by place.
+- Dismissible suggestions prompt you to name places that appear often, without ever creating places automatically.
+
+### Changed
+
+- Home is now a place in Settings, can be renamed and resized, and still drives home charging classification and the evening unplugged reminder.
+
 ## [0.8.0] - 2026-12-01
 
 ### Added
@@ -154,7 +169,8 @@ First public release of Vroom, a self-hosted dashboard for Tesla vehicles only. 
 - Passkey sign-in (Face ID) for a single owner.
 - An installable app you host yourself.
 
-[Unreleased]: https://github.com/iamaurelien/vroom/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/iamaurelien/vroom/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/iamaurelien/vroom/releases/tag/v0.9.0
 [0.8.0]: https://github.com/iamaurelien/vroom/releases/tag/v0.8.0
 [0.7.1]: https://github.com/iamaurelien/vroom/releases/tag/v0.7.1
 [0.7.0]: https://github.com/iamaurelien/vroom/releases/tag/v0.7.0

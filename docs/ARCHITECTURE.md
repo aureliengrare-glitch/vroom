@@ -17,6 +17,15 @@ Single-user, a single Tesla. A local ingestor (the companion stack in `telemetry
 
 Non-goals: multiple users, commands to the car, offline telemetry caching.
 
+### v0.9.0 additions
+
+- **Named places (`places`, `dismissed_place_suggestions`, `src/shared/places.ts`, `src/server/places/*`)**:
+  - **Schema v8 (additive)**: `places(id, kind, name, icon, lat, lon, radius_m, created_at, updated_at)` in `DATA_DIR/auth.sqlite`, with a unique partial index `places_single_home` (`WHERE kind = 'home'`) and `dismissed_place_suggestions(cluster_key, dismissed_at)`. Migration v8 copies existing `homeLat`, `homeLon`, and `homeRadiusM` settings into the single `kind = 'home'` row when Home is configured (and creates nothing when unset). No ingestor or telemetry table changes.
+  - **Home mirror**: `settings` keys `homeLat`, `homeLon`, and `homeRadiusM` stay in sync with the `kind = 'home'` row in both directions inside a single SQLite transaction. Editing or deleting Home via `/api/places/:id` rewrites the three settings keys; updating those keys via `POST /api/settings` upserts or deletes the Home row. This keeps charging classification (`home` stays reserved for Home), the evening unplugged reminder, legacy `home_*` filters, and rollback to v0.8.0 working without drift.
+  - **Authenticated API**: `GET /api/places`, `POST /api/places`, `PATCH /api/places/:id`, `DELETE /api/places/:id`, and `POST /api/places/dismissed-suggestions`, all behind `requireSession`, `no-store`, rate limiting, and Origin + JSON CSRF checks for mutations. `kind` is never client-settable; deleting Home requires `{ confirm: true }`; coordinates are never logged or returned in error messages. `GET /api/settings` includes `places` and `dismissedSuggestions` so the web client needs no extra round trip at startup.
+  - **Matching and suggestions**: `matchPlace()` resolves overlapping places deterministically (closest centre, then smaller radius, then Home, then lowest `id`) on read across trips, charges, parking, and Sentry. `computePlaceSuggestions()` clusters loaded endpoints purely client-side (`eps = 150 m`, at least 3 visits across at least 2 distinct trips/sessions outside existing places) and never auto-creates places; dismissals store opaque hashed cluster keys with no coordinates.
+  - **Extension hook**: each place has a stable integer `id`. Future per-place charging tariffs and per-place alerts will reference `places.id` without changing the core table.
+
 ### v0.8.0 additions
 
 - **Exact trip routes (`trip_route_points`, `GET /trips/<id>/route`, `GET /api/trips/:id/route`, `src/web/lib/trip-route.ts`)**:
