@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import type { SettingsResponse } from '../../shared/settings.ts';
 import { readJsonBody } from '../http/body.ts';
 import type { AppEnv } from '../http/env.ts';
+import type { PlacesStore } from '../places/store.ts';
 import type { SettingsStore } from './store.ts';
 import { validateChargeCost, validateSettingsPatch } from './validate.ts';
 
@@ -11,11 +12,17 @@ import { validateChargeCost, validateSettingsPatch } from './validate.ts';
  * upstream endpoint names. Bodies are hand-validated (see validate.ts): 400 {error:"bad_request"}
  * with the reason on the first problem and nothing stored.
  */
-export function settingsRoutes(deps: { settings: SettingsStore; now: () => number }): Hono<AppEnv> {
+export function settingsRoutes(deps: {
+  settings: SettingsStore;
+  places: PlacesStore;
+  now: () => number;
+}): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   const respond = (): SettingsResponse => ({
     settings: deps.settings.get(),
     chargeCosts: deps.settings.listChargeCosts(),
+    places: deps.places.list(),
+    dismissedSuggestions: deps.places.listDismissedSuggestions(),
   });
 
   app.get('/settings', (c) => c.json(respond()));

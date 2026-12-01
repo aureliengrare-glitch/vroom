@@ -7,6 +7,7 @@ import { openAuthDatabase, SqliteAuthStore } from './auth/store.ts';
 import { SimpleWebAuthnService } from './auth/webauthn.ts';
 import { type Config, ConfigError, loadConfig } from './config.ts';
 import { createLogger } from './logger.ts';
+import { SqlitePlacesStore } from './places/store.ts';
 import { FetchUpstreamClient } from './proxy/upstream.ts';
 import { NotificationEngine } from './push/engine.ts';
 import { SqlitePushStore } from './push/store.ts';
@@ -34,6 +35,7 @@ function main(): void {
   const db = openAuthDatabase(config.dataDir);
   const store = new SqliteAuthStore(db);
   const settings = new SqliteSettingsStore(db);
+  const places = new SqlitePlacesStore(db);
   const pushStore = new SqlitePushStore(db);
   const pushSender = config.vapid ? new NativeWebPushSender(config.vapid) : null;
   const upstream = new FetchUpstreamClient(config.upstreamUrl, config.upstreamTimeoutMs);
@@ -43,6 +45,7 @@ function main(): void {
     logger,
     store,
     settings,
+    places,
     pushStore,
     pushSender,
     setupPairing: new SetupPairingService({ store, now }),

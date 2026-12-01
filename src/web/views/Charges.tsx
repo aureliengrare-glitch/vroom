@@ -1,8 +1,10 @@
-import { useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useState } from 'preact/hooks';
 import { type ChargerClass, chargeCost, chargerClassLabel, classifyCharge, hasHome } from '../../shared/charging.ts';
+import { matchChargePlace, placeDisplayName } from '../../shared/places.ts';
 import type { Charge } from '../../shared/upstream-types.ts';
 import { apiGet } from '../api.ts';
 import { HapticButton } from '../components/Haptic.tsx';
+import { PlaceIcon } from '../components/PlaceIcon.tsx';
 import { PullToRefresh } from '../components/PullToRefresh.tsx';
 import { Sheet } from '../components/Sheet.tsx';
 import {
@@ -77,14 +79,22 @@ function electricalDetail(ch: Charge): string | null {
 
 export function ChargesView() {
   const t = useT();
-  const { settings, chargeCosts, saveChargeCost } = useSettings();
+  const { settings, places, chargeCosts, saveChargeCost } = useSettings();
   const { data, error, loading, refresh } = usePolling((signal) => apiGet('charges', { limit: 200 }, signal), 0);
   const [filter, setFilter] = useState<FilterKind>('all');
+  const [placeFilter, setPlaceFilter] = useState<number | 'all'>('all');
   const [editing, setEditing] = useState<Charge | null>(null);
   const [costInput, setCostInput] = useState('');
   const [savingCost, setSavingCost] = useState(false);
   const [costError, setCostError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (placeFilter !== 'all' && !places.some((p) => p.id === placeFilter)) {
+      setPlaceFilter('all');
+    }
+  }, [placeFilter, places]);
+
+  const homeLabel = t('common.home');
   const vin = data?.vin ?? '';
   const vinOverrides = useMemo(
     () => (vin ? chargeCosts.filter((o) => o.vin === vin) : chargeCosts),
@@ -97,13 +107,19 @@ export function ChargesView() {
       const cls = classifyCharge(ch, settings);
       const override = vinOverrides.find((o) => o.chargeId === ch.id) ?? null;
       const cost = chargeCost(ch, settings, vinOverrides);
-      return { charge: ch, cls, override, cost };
+      const matchedPlace = matchChargePlace(ch, places);
+      return { charge: ch, cls, override, cost, matchedPlace };
     });
-  }, [data?.charges, settings, vinOverrides]);
+  }, [data?.charges, settings, vinOverrides, places]);
 
   const filtered = useMemo(
-    () => (filter === 'all' ? enriched : enriched.filter((e) => e.cls === filter)),
-    [enriched, filter],
+    () =>
+      enriched.filter((item) => {
+        if (filter !== 'all' && item.cls !== filter) return false;
+        if (placeFilter !== 'all' && item.matchedPlace?.id !== placeFilter) return false;
+        return true;
+      }),
+    [enriched, filter, placeFilter],
   );
 
   const summary = useMemo(() => {
@@ -139,7 +155,7 @@ export function ChargesView() {
     if (!clear) {
       const parsed = Number(costInput.replace(',', '.').trim());
       if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100_000) {
-        setCostError('Enter a valid non-negative amount.');
+        setCostError(t('charging.invalidAmount'));
         return;
       }
       cost = Math.round(parsed * 100) / 100;
@@ -149,11 +165,16 @@ export function ChargesView() {
       await saveChargeCost({ vin, chargeId: editing.id, cost });
       setEditing(null);
     } catch {
-      setCostError('Could not save cost override.');
+      setCostError(t('charging.costError'));
     } finally {
       setSavingCost(false);
     }
   };
+
+  const sessionsLabel =
+    summary.sessions === 1
+      ? t('charging.sessionsSubtitleOne')
+      : t('charging.sessionsSubtitleOther', { count: summary.sessions });
 
   return (
     <PullToRefresh onRefresh={refresh} refreshing={loading && Boolean(data)}>
@@ -163,8 +184,8 @@ export function ChargesView() {
             <h1>{t('charging.title')}</h1>
             <div class="view-subtitle num">
               {data
-                ? `${summary.sessions} session${summary.sessions === 1 ? '' : 's'} · ${formatNumber(summary.kwh, 'kWh', 1)}${summary.cost !== null ? ` · ${formatCurrency(summary.cost, settings.currency)}` : ''}`
-                : 'History & costs'}
+                ? `${sessionsLabel} · ${formatNumber(summary.kwh, 'kWh', 1)}${summary.cost !== null ? ` · ${formatCurrency(summary.cost, settings.currency)}` : ''}`
+                : t('charging.history')}
             </div>
           </div>
           <RefreshButton onClick={refresh} spinning={loading} />
@@ -176,13 +197,38 @@ export function ChargesView() {
               options={FILTER_OPTIONS.map((o) => ({ value: o.value, label: t(o.labelKey) }))}
               value={filter}
               onChange={setFilter}
-              ariaLabel="Filter by charger type"
+              ariaLabel={t('charging.filterType')}
             />
+            {places.length > 0 && (
+              <fieldset class="filter-bar" aria-label={t('places.filterByPlace')}>
+                <HapticButton
+                  class={placeFilter === 'all' ? 'chip-btn filter-chip filter-chip--active' : 'chip-btn filter-chip'}
+                  aria-pressed={placeFilter === 'all'}
+                  onClick={() => setPlaceFilter('all')}
+                >
+                  {t('places.allPlaces')}
+                </HapticButton>
+                {places.map((p) => {
+                  const active = placeFilter === p.id;
+                  return (
+                    <HapticButton
+                      key={p.id}
+                      class={active ? 'chip-btn filter-chip filter-chip--active' : 'chip-btn filter-chip'}
+                      aria-pressed={active}
+                      onClick={() => setPlaceFilter(active ? 'all' : p.id)}
+                    >
+                      <PlaceIcon icon={p.icon} size={14} />
+                      <span>{placeDisplayName(p, homeLabel)}</span>
+                    </HapticButton>
+                  );
+                })}
+              </fieldset>
+            )}
             {!hasHome(settings) && filter === 'home' && (
               <div class="hint-banner">
                 <span>{t('charging.homeNotSet')}</span>
-                <HapticButton class="hint-banner__cta" onClick={() => navigate(ROUTES.settings)}>
-                  {t('settings.homeLocation')}
+                <HapticButton class="hint-banner__cta" onClick={() => navigate(`${ROUTES.settings}#places`)}>
+                  {t('places.managePlaces')}
                 </HapticButton>
               </div>
             )}
@@ -204,42 +250,59 @@ export function ChargesView() {
         )}
 
         {data && enriched.length > 0 && filtered.length === 0 && (
-          <EmptyState title={t('charging.noMatching')} description={t('charging.noMatchingDesc')} />
+          <EmptyState
+            title={t('charging.noMatching')}
+            description={placeFilter !== 'all' ? t('charging.noMatchingPlaceDesc') : t('charging.noMatchingDesc')}
+          />
         )}
 
         {filtered.length > 0 && (
           <div class="stack">
-            {filtered.map(({ charge: ch, cls, override, cost }) => {
+            {filtered.map(({ charge: ch, cls, override, cost, matchedPlace }) => {
               const dur = durationMs(ch.started_at, ch.ended_at);
               const electrical = electricalDetail(ch);
+              const placeName = matchedPlace ? placeDisplayName(matchedPlace, homeLabel) : null;
+              const classText = cls ? chargerClassLabel(cls) : null;
+              const showPlaceBadge = Boolean(matchedPlace && placeName && !(cls === 'home' && placeName === classText));
+
               return (
                 <article key={ch.id} class="card list-card">
                   <div class="list-card__top">
                     <div>
                       <div class="list-card__date">{formatDate(ch.started_at)}</div>
                       <div class="list-card__time">
-                        {formatTime(ch.started_at)} → {ch.ended_at ? formatTime(ch.ended_at) : 'in progress'}
+                        {formatTime(ch.started_at)} → {ch.ended_at ? formatTime(ch.ended_at) : t('charging.inProgress')}
                       </div>
                     </div>
                     <div class="list-card__right">
                       <span class="list-card__primary num">{formatNumber(ch.energy_added_kwh, 'kWh', 1)}</span>
                       <div class="list-card__badges">
-                        {cls && <Badge tone={classTone(cls)}>{chargerClassLabel(cls)}</Badge>}
+                        {cls && <Badge tone={classTone(cls)}>{classText}</Badge>}
+                        {showPlaceBadge && matchedPlace && placeName && (
+                          <Badge tone="accent">
+                            <span class="place-badge-inline">
+                              <PlaceIcon icon={matchedPlace.icon} size={12} />
+                              <span>{placeName}</span>
+                            </span>
+                          </Badge>
+                        )}
                         {ch.status === 'open' && <Badge tone="ok">{t('charging.inProgress')}</Badge>}
                       </div>
                     </div>
                   </div>
 
                   <div class="list-card__metrics num">
-                    <span>Duration {formatDuration(dur)}</span>
                     <span>
-                      Power{' '}
-                      {typeof ch.avg_power_kw === 'number'
-                        ? `avg ${formatNumber(ch.avg_power_kw, 'kW', 1)} · peak ${formatNumber(ch.max_power_kw, 'kW', 1)}`
-                        : `peak ${formatNumber(ch.max_power_kw, 'kW', 1)}`}
+                      {t('charging.duration')} {formatDuration(dur)}
                     </span>
                     <span>
-                      Battery{' '}
+                      {t('charging.power')}{' '}
+                      {typeof ch.avg_power_kw === 'number'
+                        ? `${t('trips.avgShort')} ${formatNumber(ch.avg_power_kw, 'kW', 1)} · ${t('charging.peakShort')} ${formatNumber(ch.max_power_kw, 'kW', 1)}`
+                        : `${t('charging.peakShort')} ${formatNumber(ch.max_power_kw, 'kW', 1)}`}
+                    </span>
+                    <span>
+                      {t('charging.battery')}{' '}
                       {ch.start_soc !== null && ch.end_soc !== null
                         ? `${formatNumber(ch.start_soc, '%', 0)}→${formatNumber(ch.end_soc, '%', 0)}`
                         : MISSING}
@@ -260,7 +323,7 @@ export function ChargesView() {
                     )}
                     {vin && (
                       <button type="button" class="link-btn" onClick={() => openCostEditor(ch)}>
-                        {override ? 'Edit cost' : 'Override cost'}
+                        {override ? t('charging.editCost') : t('charging.overrideCost')}
                       </button>
                     )}
                   </div>
@@ -289,7 +352,7 @@ export function ChargesView() {
               }}
             >
               <label class="field">
-                <span class="field__label">Total cost ({settings.currency})</span>
+                <span class="field__label">{t('charging.totalCost', { currency: settings.currency })}</span>
                 <input
                   type="number"
                   inputMode="decimal"

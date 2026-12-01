@@ -124,12 +124,42 @@ export class SqliteSettingsStore implements SettingsStore {
           stmt.run(key, JSON.stringify(value), now);
         }
       }
+      if ('homeLat' in patch || 'homeLon' in patch || 'homeRadiusM' in patch) {
+        this.#syncHomePlaceMirror(now);
+      }
       this.#db.exec('COMMIT');
     } catch (err) {
       this.#db.exec('ROLLBACK');
       throw err;
     }
     return this.get();
+  }
+
+  /**
+   * Mirror settings homeLat/homeLon/homeRadiusM into the places table (kind='home')
+   * within the caller's active transaction so both representations never drift.
+   */
+  #syncHomePlaceMirror(now: number): void {
+    const current = this.get();
+    if (current.homeLat !== null && current.homeLon !== null) {
+      const existing = this.#db.prepare("SELECT id FROM places WHERE kind = 'home'").get() as
+        | { id: number }
+        | undefined;
+      if (existing) {
+        this.#db
+          .prepare('UPDATE places SET lat = ?, lon = ?, radius_m = ?, updated_at = ? WHERE id = ?')
+          .run(current.homeLat, current.homeLon, current.homeRadiusM, now, existing.id);
+      } else {
+        this.#db
+          .prepare(
+            `INSERT INTO places (kind, name, icon, lat, lon, radius_m, created_at, updated_at)
+             VALUES ('home', NULL, 'home', ?, ?, ?, ?, ?)`,
+          )
+          .run(current.homeLat, current.homeLon, current.homeRadiusM, now, now);
+      }
+    } else {
+      this.#db.prepare("DELETE FROM places WHERE kind = 'home'").run();
+    }
   }
 
   listChargeCosts(): ChargeCostOverride[] {

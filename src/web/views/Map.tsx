@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { haversineM, isAtHome } from '../../shared/charging.ts';
+import { haversineM } from '../../shared/charging.ts';
+import { matchPlace, matchSentryPlace, placeDisplayName } from '../../shared/places.ts';
 import { parseLatest } from '../../shared/signals.ts';
 import type { LatestResponse, ParkingSession, SentryEvent } from '../../shared/upstream-types.ts';
 import { apiGet } from '../api.ts';
@@ -98,7 +99,7 @@ function prefersReducedMotion(): boolean {
 
 export function MapView() {
   const t = useT();
-  const { settings } = useSettings();
+  const { places } = useSettings();
   const search = useLocationSearch();
   const { data, error, loading, refresh } = usePolling(fetchMapBundle, POLL_MS);
   const status = useMemo(
@@ -142,12 +143,19 @@ export function MapView() {
 
   const selectedPlaceName = useMemo(() => {
     if (!selectedSentry) return null;
-    if (isAtHome(selectedSentry.lat, selectedSentry.lon, settings)) return 'Home';
+    const matched = matchSentryPlace(selectedSentry, places);
+    if (matched) return placeDisplayName(matched, t('common.home'));
     if (selectedSentry.parking_session_id) {
       return parkingById.get(selectedSentry.parking_session_id)?.place_name ?? null;
     }
     return null;
-  }, [selectedSentry, parkingById, settings]);
+  }, [selectedSentry, parkingById, places, t]);
+
+  const currentPlaceName = useMemo(() => {
+    if (!pos) return null;
+    const matched = matchPlace(pos.lat, pos.lon, places);
+    return matched ? placeDisplayName(matched, t('common.home')) : null;
+  }, [pos, places, t]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -310,7 +318,7 @@ export function MapView() {
           </HapticButton>
         )}
         <HapticButton class="btn map-btn" onClick={recenter}>
-          Recenter
+          {t('map.recenter')}
         </HapticButton>
         <RefreshButton onClick={refresh} spinning={loading} />
       </div>
@@ -320,10 +328,12 @@ export function MapView() {
           <div class="map-card">
             <div class="map-card__row">
               <Badge tone={selectedSentry.kind === 'panic' ? 'danger' : 'warn'}>
-                {selectedSentry.kind === 'panic' ? 'Sentry Panic' : 'Sentry Aware'}
+                {selectedSentry.kind === 'panic' ? t('map.sentryPanic') : t('map.sentryAware')}
               </Badge>
               <strong>{selectedPlaceName ?? formatDateTime(selectedSentry.ts)}</strong>
-              {selectedClusterCount > 1 && <Badge tone="neutral">{selectedClusterCount} events</Badge>}
+              {selectedClusterCount > 1 && (
+                <Badge tone="neutral">{t('map.eventsCount', { count: selectedClusterCount })}</Badge>
+              )}
             </div>
             <div class="map-card__sub">
               <span>{formatDateTime(selectedSentry.ts)}</span>
@@ -332,7 +342,7 @@ export function MapView() {
             </div>
             <div class="map-card__actions">
               <HapticButton class="link-btn" onClick={() => navigate(`${ROUTES.sentry}?event=${selectedSentry.id}`)}>
-                Open in Sentry log →
+                {t('map.openSentryLog')} →
               </HapticButton>
               <HapticButton class="link-btn" onClick={() => setSelectedSentry(null)}>
                 {t('common.close')}
@@ -344,7 +354,7 @@ export function MapView() {
         ) : (
           <div class="map-card">
             <div class="map-card__row">
-              <strong>{t('map.currentLocation')}</strong>
+              <strong>{currentPlaceName ?? t('map.currentLocation')}</strong>
               {status?.gear && <Badge tone="neutral">{status.gear.value}</Badge>}
               {status?.speedKmh && status.speedKmh.value > 0 && (
                 <Badge tone="info">{formatNumber(status.speedKmh.value, 'km/h', 0)}</Badge>
@@ -352,13 +362,7 @@ export function MapView() {
             </div>
             <div class="map-card__sub">
               {pos ? (
-                <>
-                  <span class="num">
-                    {pos.lat.toFixed(5)}, {pos.lon.toFixed(5)}
-                  </span>
-                  <span>·</span>
-                  <RelativeTime iso={status?.location?.updatedAt ?? status?.lastUpdate} />
-                </>
+                <RelativeTime iso={status?.location?.updatedAt ?? status?.lastUpdate} />
               ) : (
                 <span>{t('map.locationUnknown')}</span>
               )}

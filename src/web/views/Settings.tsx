@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { AuthStatus } from '../../shared/auth-api.ts';
 import { type LanguagePref, LOCALE_NATIVE_NAME, LOCALES } from '../../shared/i18n/locales.ts';
 import { type MessageKey, t as translate } from '../../shared/i18n/runtime.ts';
@@ -10,16 +10,21 @@ import {
   TIME_HHMM_PATTERN,
 } from '../../shared/notifications.ts';
 import {
-  CURRENCY_PATTERN,
-  DEFAULT_HOME_RADIUS_M,
-  DEFAULT_TIRE_LOW_PRESSURE_BAR,
-  type SettingsPatch,
-} from '../../shared/settings.ts';
+  computePlaceSuggestions,
+  findHomePlace,
+  MAX_PLACES,
+  type Place,
+  placeDisplayName,
+} from '../../shared/places.ts';
+import { CURRENCY_PATTERN, DEFAULT_TIRE_LOW_PRESSURE_BAR, type SettingsPatch } from '../../shared/settings.ts';
 import { parseLatest } from '../../shared/signals.ts';
+import type { Charge, ParkingSession, Trip } from '../../shared/upstream-types.ts';
 import { ApiError, apiGet, apiGetPushStatus, apiSendTestPush } from '../api.ts';
 import { formatAuthError, logout, registerPasskey } from '../auth.ts';
 import { HapticButton } from '../components/Haptic.tsx';
-import { Badge, type BadgeTone, Card } from '../components/Ui.tsx';
+import { type PlaceFormMode, PlaceFormSheet } from '../components/PlaceFormSheet.tsx';
+import { PlaceIcon } from '../components/PlaceIcon.tsx';
+import { Badge, type BadgeTone, Card, ChevronRight } from '../components/Ui.tsx';
 import { getTimeZone } from '../lib/format.ts';
 import { NATIVE_SWITCH_PROPS, setHapticsEnabled, triggerHaptic } from '../lib/haptics.ts';
 import { useI18n } from '../lib/i18n.tsx';
@@ -80,18 +85,31 @@ function pushStatusBadge(
 
 export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus; onLogout: () => void }) {
   const { t, setPref } = useI18n();
-  const { settings, loaded, saveSettings } = useSettings();
+  const { settings, places, dismissedSuggestions, loaded, saveSettings, dismissSuggestion } = useSettings();
   const notificationsRef = useRef<HTMLDivElement | null>(null);
+  const placesRef = useRef<HTMLDivElement | null>(null);
 
   const [currency, setCurrency] = useState(settings.currency);
   const [homePrice, setHomePrice] = useState(numToInput(settings.homePricePerKwh));
   const [sucPrice, setSucPrice] = useState(numToInput(settings.superchargerPricePerKwh));
   const [otherPrice, setOtherPrice] = useState(numToInput(settings.otherPricePerKwh));
-  const [homeLat, setHomeLat] = useState(numToInput(settings.homeLat));
-  const [homeLon, setHomeLon] = useState(numToInput(settings.homeLon));
-  const [homeRadiusM, setHomeRadiusM] = useState(String(settings.homeRadiusM));
   const [tireThreshold, setTireThreshold] = useState(String(settings.tireLowPressureBar));
   const [haptics, setHaptics] = useState(settings.haptics);
+
+  // Place manager state
+  const [placeSheet, setPlaceSheet] = useState<{
+    open: boolean;
+    mode: PlaceFormMode;
+    place: Place | null;
+    coords: { lat: number; lon: number } | null;
+  }>({ open: false, mode: 'create', place: null, coords: null });
+  const [placeFeedback, setPlaceFeedback] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
+  const [locatingHome, setLocatingHome] = useState(false);
+  const [suggestionSources, setSuggestionSources] = useState<{
+    trips: Trip[];
+    parking: ParkingSession[];
+    charges: Charge[];
+  }>({ trips: [], parking: [], charges: [] });
 
   // Notification preference inputs
   const [notifTypes, setNotifTypes] = useState<Record<NotificationType, boolean>>({
@@ -121,7 +139,6 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
   const [pushMessage, setPushMessage] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
 
   const [saving, setSaving] = useState(false);
-  const [locating, setLocating] = useState(false);
   const [feedback, setFeedback] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
 
   const [addingKey, setAddingKey] = useState(false);
@@ -150,11 +167,33 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
   }, [refreshPushState]);
 
   useEffect(() => {
+    const ctrl = new AbortController();
+    Promise.all([
+      apiGet('trips', { limit: 200 }, ctrl.signal).catch(() => ({ vin: '', trips: [] })),
+      apiGet('parking', { limit: 200 }, ctrl.signal).catch(() => ({ vin: '', sessions: [] })),
+      apiGet('charges', { limit: 200 }, ctrl.signal).catch(() => ({ vin: '', charges: [] })),
+    ])
+      .then(([tripsRes, parkingRes, chargesRes]) => {
+        if (ctrl.signal.aborted) return;
+        setSuggestionSources({
+          trips: tripsRes.trips,
+          parking: parkingRes.sessions,
+          charges: chargesRes.charges,
+        });
+      })
+      .catch(() => {
+        // Non-fatal: suggestions are optional.
+      });
+    return () => ctrl.abort();
+  }, []);
+
+  useEffect(() => {
     if (typeof location === 'undefined') return;
-    const isNotifTarget =
-      location.hash === '#notifications' || new URLSearchParams(location.search).get('section') === 'notifications';
-    if (isNotifTarget && notificationsRef.current) {
+    const section = new URLSearchParams(location.search).get('section');
+    if ((location.hash === '#notifications' || section === 'notifications') && notificationsRef.current) {
       notificationsRef.current.scrollIntoView({ behavior: 'auto', block: 'start' });
+    } else if ((location.hash === '#places' || section === 'places') && placesRef.current) {
+      placesRef.current.scrollIntoView({ behavior: 'auto', block: 'start' });
     }
   }, []);
 
@@ -165,9 +204,6 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
     setHomePrice(numToInput(settings.homePricePerKwh));
     setSucPrice(numToInput(settings.superchargerPricePerKwh));
     setOtherPrice(numToInput(settings.otherPricePerKwh));
-    setHomeLat(numToInput(settings.homeLat));
-    setHomeLon(numToInput(settings.homeLon));
-    setHomeRadiusM(String(settings.homeRadiusM));
     setTireThreshold(String(settings.tireLowPressureBar));
     setHaptics(settings.haptics);
 
@@ -245,30 +281,47 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
     }
   };
 
-  const handleUseCarLocation = async () => {
-    setLocating(true);
-    setFeedback(null);
+  const homePlace = useMemo(() => findHomePlace(places), [places]);
+  const placeSuggestions = useMemo(
+    () =>
+      computePlaceSuggestions({
+        trips: suggestionSources.trips,
+        parking: suggestionSources.parking,
+        charges: suggestionSources.charges,
+        places,
+        dismissedKeys: dismissedSuggestions,
+      }),
+    [suggestionSources, places, dismissedSuggestions],
+  );
+  const topPlaceSuggestion = placeSuggestions[0] ?? null;
+
+  const handleUseCarForHome = async () => {
+    setLocatingHome(true);
+    setPlaceFeedback(null);
     try {
       const latest = await apiGet('latest');
       const parsed = parseLatest(latest.vin, latest.latest);
       if (!parsed.location) {
-        setFeedback({ tone: 'err', text: t('settings.carLocationMissing') });
+        setPlaceFeedback({ tone: 'err', text: t('settings.carLocationMissing') });
         return;
       }
-      setHomeLat(parsed.location.value.lat.toFixed(5));
-      setHomeLon(parsed.location.value.lon.toFixed(5));
-      setFeedback({ tone: 'ok', text: t('settings.carLocationFilled') });
+      setPlaceSheet({
+        open: true,
+        mode: homePlace ? 'edit' : 'set-home',
+        place: homePlace
+          ? {
+              ...homePlace,
+              lat: parsed.location.value.lat,
+              lon: parsed.location.value.lon,
+            }
+          : null,
+        coords: { lat: parsed.location.value.lat, lon: parsed.location.value.lon },
+      });
     } catch {
-      setFeedback({ tone: 'err', text: t('settings.carLocationFailed') });
+      setPlaceFeedback({ tone: 'err', text: t('settings.carLocationFailed') });
     } finally {
-      setLocating(false);
+      setLocatingHome(false);
     }
-  };
-
-  const handleClearHome = () => {
-    setHomeLat('');
-    setHomeLon('');
-    setFeedback(null);
   };
 
   const handleHapticsToggle = async (next: boolean) => {
@@ -310,36 +363,6 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
     if (!sp.ok) return setFeedback({ tone: 'err', text: sp.error });
     const op = parseOptionalPrice(otherPrice, 'Other AC/DC price');
     if (!op.ok) return setFeedback({ tone: 'err', text: op.error });
-
-    const latTrim = homeLat.trim().replace(',', '.');
-    const lonTrim = homeLon.trim().replace(',', '.');
-    let parsedLat: number | null = null;
-    let parsedLon: number | null = null;
-    if (latTrim !== '' || lonTrim !== '') {
-      if (latTrim === '' || lonTrim === '') {
-        setFeedback({ tone: 'err', text: t('settings.homePair') });
-        return;
-      }
-      parsedLat = Number(latTrim);
-      parsedLon = Number(lonTrim);
-      if (
-        !Number.isFinite(parsedLat) ||
-        !Number.isFinite(parsedLon) ||
-        parsedLat < -90 ||
-        parsedLat > 90 ||
-        parsedLon < -180 ||
-        parsedLon > 180
-      ) {
-        setFeedback({ tone: 'err', text: t('settings.homeRange') });
-        return;
-      }
-    }
-
-    const radiusNum = Math.round(Number(homeRadiusM.trim() || DEFAULT_HOME_RADIUS_M));
-    if (!Number.isInteger(radiusNum) || radiusNum < 10 || radiusNum > 10_000) {
-      setFeedback({ tone: 'err', text: t('settings.homeRadiusRange') });
-      return;
-    }
 
     const tireNum = Number((tireThreshold.trim() || String(DEFAULT_TIRE_LOW_PRESSURE_BAR)).replace(',', '.'));
     if (!Number.isFinite(tireNum) || tireNum < 1.0 || tireNum > 5.0) {
@@ -400,9 +423,6 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
       homePricePerKwh: hp.value,
       superchargerPricePerKwh: sp.value,
       otherPricePerKwh: op.value,
-      homeLat: parsedLat,
-      homeLon: parsedLon,
-      homeRadiusM: radiusNum,
       tireLowPressureBar: Math.round(tireNum * 100) / 100,
       haptics,
       language: settings.language,
@@ -557,61 +577,126 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
           </div>
         </Card>
 
-        <Card title={t('settings.homeLocation')}>
-          <div class="stack-sm">
-            <p class="field__hint">{t('settings.homeHelp', { home: t('common.home') })}</p>
-            <div class="settings-btn-row">
-              <HapticButton class="btn" disabled={locating} onClick={() => void handleUseCarLocation()}>
-                {locating ? t('settings.locating') : t('settings.useCarLocation')}
+        <div id="places" ref={placesRef}>
+          <Card
+            title={t('places.title')}
+            right={
+              <HapticButton
+                class="chip-btn"
+                disabled={places.length >= MAX_PLACES}
+                onClick={() => {
+                  setPlaceFeedback(null);
+                  setPlaceSheet({ open: true, mode: 'create', place: null, coords: null });
+                }}
+              >
+                + {t('places.add')}
               </HapticButton>
-              {(homeLat || homeLon) && (
-                <HapticButton class="btn btn--ghost" onClick={handleClearHome}>
-                  Clear
-                </HapticButton>
+            }
+          >
+            <div class="stack-sm">
+              <p class="field__hint">{t('places.help')}</p>
+
+              {!homePlace && (
+                <div class="place-home-unset">
+                  <div class="place-home-unset__top">
+                    <span class="place-row__icon">
+                      <PlaceIcon icon="home" size={16} />
+                    </span>
+                    <div class="place-row__text">
+                      <span class="place-row__name">{t('common.home')}</span>
+                      <span class="place-row__meta">{t('settings.notSet')}</span>
+                    </div>
+                  </div>
+                  <div class="settings-btn-row">
+                    <HapticButton
+                      class="btn btn--primary"
+                      onClick={() => {
+                        setPlaceFeedback(null);
+                        setPlaceSheet({ open: true, mode: 'set-home', place: null, coords: null });
+                      }}
+                    >
+                      {t('places.setHome')}
+                    </HapticButton>
+                    <HapticButton class="btn" disabled={locatingHome} onClick={() => void handleUseCarForHome()}>
+                      {locatingHome ? t('settings.locating') : t('settings.useCarLocation')}
+                    </HapticButton>
+                  </div>
+                </div>
+              )}
+
+              {places.length > 0 && (
+                <div class="place-list">
+                  {places.map((p) => {
+                    const display = placeDisplayName(p, t('common.home'));
+                    return (
+                      <HapticButton
+                        key={p.id}
+                        wrapClassName="place-row-wrap"
+                        class="place-row"
+                        onClick={() => {
+                          setPlaceFeedback(null);
+                          setPlaceSheet({ open: true, mode: 'edit', place: p, coords: null });
+                        }}
+                      >
+                        <span class="place-row__left">
+                          <span class="place-row__icon">
+                            <PlaceIcon icon={p.icon} size={16} />
+                          </span>
+                          <span class="place-row__text">
+                            <span class="place-row__name">
+                              <span>{display}</span>
+                              {p.kind === 'home' && p.name !== null && <Badge tone="ok">{t('places.homeBadge')}</Badge>}
+                            </span>
+                            <span class="place-row__meta num">{t('places.radiusValue', { meters: p.radiusM })}</span>
+                          </span>
+                        </span>
+                        <ChevronRight />
+                      </HapticButton>
+                    );
+                  })}
+                </div>
+              )}
+
+              {topPlaceSuggestion && (
+                <div class="place-suggestion place-suggestion--inset">
+                  <div class="place-suggestion__copy">
+                    <span class="place-suggestion__title">{t('places.suggestionPrompt')}</span>
+                    <span class="place-suggestion__meta num">
+                      {t('places.suggestionVisits', { count: topPlaceSuggestion.visitCount })}
+                    </span>
+                  </div>
+                  <div class="place-suggestion__actions">
+                    <HapticButton
+                      class="btn btn--primary"
+                      onClick={() => {
+                        setPlaceFeedback(null);
+                        setPlaceSheet({
+                          open: true,
+                          mode: 'create',
+                          place: null,
+                          coords: { lat: topPlaceSuggestion.lat, lon: topPlaceSuggestion.lon },
+                        });
+                      }}
+                    >
+                      {t('places.namePlace')}
+                    </HapticButton>
+                    <HapticButton class="btn btn--ghost" onClick={() => void dismissSuggestion(topPlaceSuggestion.key)}>
+                      {t('places.dismiss')}
+                    </HapticButton>
+                  </div>
+                </div>
+              )}
+
+              {places.length >= MAX_PLACES && <p class="field__hint">{t('places.limitReached')}</p>}
+
+              {placeFeedback && (
+                <p class={placeFeedback.tone === 'ok' ? 'msg-ok' : 'auth-error'} role="status">
+                  {placeFeedback.text}
+                </p>
               )}
             </div>
-            <div class="grid-2">
-              <label class="field">
-                <span class="field__label">{t('settings.latitude')}</span>
-                <input
-                  type="number"
-                  inputMode="decimal"
-                  step="0.00001"
-                  min="-90"
-                  max="90"
-                  placeholder={t('settings.notSet')}
-                  value={homeLat}
-                  onInput={(e) => setHomeLat((e.target as HTMLInputElement).value)}
-                />
-              </label>
-              <label class="field">
-                <span class="field__label">{t('settings.longitude')}</span>
-                <input
-                  type="number"
-                  inputMode="decimal"
-                  step="0.00001"
-                  min="-180"
-                  max="180"
-                  placeholder={t('settings.notSet')}
-                  value={homeLon}
-                  onInput={(e) => setHomeLon((e.target as HTMLInputElement).value)}
-                />
-              </label>
-            </div>
-            <label class="field">
-              <span class="field__label">{t('settings.homeRadius')}</span>
-              <input
-                type="number"
-                inputMode="numeric"
-                step="10"
-                min="10"
-                max="10000"
-                value={homeRadiusM}
-                onInput={(e) => setHomeRadiusM((e.target as HTMLInputElement).value)}
-              />
-            </label>
-          </div>
-        </Card>
+          </Card>
+        </div>
 
         <Card title={t('settings.tires')}>
           <label class="field">
@@ -882,6 +967,16 @@ export function SettingsView({ authStatus, onLogout }: { authStatus: AuthStatus;
       </Card>
 
       <footer class="app-version">Vroom v{__APP_VERSION__} · Tesla vehicles only</footer>
+
+      <PlaceFormSheet
+        open={placeSheet.open}
+        mode={placeSheet.mode}
+        initialPlace={placeSheet.place}
+        initialCoords={placeSheet.coords}
+        onClose={() => setPlaceSheet((prev) => ({ ...prev, open: false }))}
+        onSaved={() => setPlaceFeedback({ tone: 'ok', text: t('places.saved') })}
+        onDeleted={() => setPlaceFeedback({ tone: 'ok', text: t('places.deleted') })}
+      />
     </div>
   );
 }

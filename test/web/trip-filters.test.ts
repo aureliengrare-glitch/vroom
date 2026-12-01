@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { DEFAULT_LOCALE, DEFAULT_TIME_ZONE } from '../../src/shared/brand.ts';
+import type { Place } from '../../src/shared/places.ts';
 import { type AppSettings, DEFAULT_SETTINGS } from '../../src/shared/settings.ts';
 import type { Trip } from '../../src/shared/upstream-types.ts';
 import { configureFormat } from '../../src/web/lib/format.ts';
@@ -8,9 +9,11 @@ import {
   buildActiveFilterChips,
   DEFAULT_TRIP_FILTERS,
   filterAndSortTrips,
+  formatPlaceFilter,
   hasActiveFilters,
   isHighwayTrip,
   isValidYmd,
+  parsePlaceFilter,
   parseTripFilters,
   serializeTripFilters,
   type TripFilters,
@@ -386,5 +389,95 @@ describe('URL query parse/serialize and active filter chips', () => {
     expect(isValidYmd('2026-02-28')).toBe(true);
     expect(isValidYmd('2026-02-29')).toBe(false);
     expect(isValidYmd('2024-02-29')).toBe(true);
+  });
+
+  it('supports generalized place=<id>:start|end|any filters alongside backward-compatible home_* params', () => {
+    const places: Place[] = [
+      {
+        id: 1,
+        kind: 'home',
+        name: null,
+        icon: 'home',
+        lat: MADRID_SOL.lat,
+        lon: MADRID_SOL.lon,
+        radiusM: 150,
+        createdAt: 1000,
+        updatedAt: 1000,
+      },
+      {
+        id: 7,
+        kind: 'user',
+        name: 'Work',
+        icon: 'work',
+        lat: MADRID_RETIRO.lat,
+        lon: MADRID_RETIRO.lon,
+        radiusM: 150,
+        createdAt: 1000,
+        updatedAt: 1000,
+      },
+    ];
+    const trips = [
+      makeTrip(1, {
+        start_lat: MADRID_SOL.lat,
+        start_lon: MADRID_SOL.lon,
+        end_lat: MADRID_RETIRO.lat,
+        end_lon: MADRID_RETIRO.lon,
+      }),
+      makeTrip(2, {
+        start_lat: MADRID_RETIRO.lat,
+        start_lon: MADRID_RETIRO.lon,
+        end_lat: PARIS.lat,
+        end_lon: PARIS.lon,
+      }),
+      makeTrip(3, {
+        start_lat: PARIS.lat,
+        start_lon: PARIS.lon,
+        end_lat: MADRID_SOL.lat,
+        end_lon: MADRID_SOL.lon,
+      }),
+    ];
+
+    const byWorkStart = filterAndSortTrips(
+      trips,
+      { ...DEFAULT_TRIP_FILTERS, place: '7:start' },
+      { settings: SETTINGS_WITH_HOME, places },
+    ).map((t) => t.id);
+    const byWorkEnd = filterAndSortTrips(
+      trips,
+      { ...DEFAULT_TRIP_FILTERS, place: '7:end' },
+      { settings: SETTINGS_WITH_HOME, places },
+    ).map((t) => t.id);
+    const byWorkAny = filterAndSortTrips(
+      trips,
+      { ...DEFAULT_TRIP_FILTERS, place: '7:any' },
+      { settings: SETTINGS_WITH_HOME, places },
+    ).map((t) => t.id);
+    const byHomeLegacy = filterAndSortTrips(
+      trips,
+      { ...DEFAULT_TRIP_FILTERS, place: 'home_any' },
+      { settings: SETTINGS_WITH_HOME, places },
+    ).map((t) => t.id);
+
+    expect(byWorkStart).toEqual([2]);
+    expect(byWorkEnd).toEqual([1]);
+    expect(byWorkAny).toEqual([1, 2]);
+    expect(byHomeLegacy).toEqual([1, 3]);
+
+    // URL parse & serialize round-trip
+    expect(parseTripFilters('?place=7:start').place).toBe('7:start');
+    expect(parseTripFilters('?place=7:end').place).toBe('7:end');
+    expect(parseTripFilters('?place=7:any').place).toBe('7:any');
+    expect(parseTripFilters('?place=home_end').place).toBe('home_end');
+    expect(parseTripFilters('?place=0:any').place).toBeNull();
+    expect(parseTripFilters('?place=7:middle').place).toBeNull();
+    expect(serializeTripFilters({ ...DEFAULT_TRIP_FILTERS, place: '7:end' })).toBe('?place=7%3Aend');
+    expect(parseTripFilters(serializeTripFilters({ ...DEFAULT_TRIP_FILTERS, place: '7:end' })).place).toBe('7:end');
+
+    expect(formatPlaceFilter(places[0] as Place, 'start')).toBe('home_start');
+    expect(formatPlaceFilter(places[1] as Place, 'end')).toBe('7:end');
+    expect(parsePlaceFilter('7:any')).toEqual({ target: 'id', id: 7, direction: 'any' });
+
+    const chips = buildActiveFilterChips({ ...DEFAULT_TRIP_FILTERS, place: '7:start' }, places);
+    expect(chips[0]?.label).toBe('From Work');
   });
 });

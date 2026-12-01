@@ -4,6 +4,7 @@
  * from `getTimeZone()` in format.ts.
  */
 import { isAtHome } from '../../shared/charging.ts';
+import { findHomePlace, matchPlace, type Place, placeDisplayName } from '../../shared/places.ts';
 import type { AppSettings } from '../../shared/settings.ts';
 import type { Trip } from '../../shared/upstream-types.ts';
 import { madridYmd } from './aggregate.ts';
@@ -21,8 +22,38 @@ export type TimeOfDayFilter = 'day' | 'night';
 export type EfficiencyBucket = 'under150' | '150-200' | 'over200';
 export type AssistedFilter = 'yes' | 'no' | 'mostly';
 export type HomePlaceFilter = 'home_start' | 'home_end' | 'home_any';
+export type PlaceFilterDirection = 'start' | 'end' | 'any';
+export type PlaceIdFilter = `${number}:${PlaceFilterDirection}`;
+export type PlaceFilter = HomePlaceFilter | PlaceIdFilter;
 export type TempBucket = 'cold' | 'mild' | 'hot';
 export type TripSort = 'newest' | 'oldest' | 'distance' | 'duration' | 'efficiency';
+
+export interface ParsedPlaceFilter {
+  target: 'home' | 'id';
+  id: number | null;
+  direction: PlaceFilterDirection;
+}
+
+const PLACE_ID_FILTER_RE = /^([1-9]\d*):(start|end|any)$/;
+
+export function parsePlaceFilter(raw: string | null | undefined): ParsedPlaceFilter | null {
+  if (!raw) return null;
+  if (raw === 'home_start') return { target: 'home', id: null, direction: 'start' };
+  if (raw === 'home_end') return { target: 'home', id: null, direction: 'end' };
+  if (raw === 'home_any') return { target: 'home', id: null, direction: 'any' };
+  const m = PLACE_ID_FILTER_RE.exec(raw);
+  if (!m) return null;
+  const id = Number(m[1]);
+  if (!Number.isSafeInteger(id) || id < 1) return null;
+  return { target: 'id', id, direction: m[2] as PlaceFilterDirection };
+}
+
+export function formatPlaceFilter(place: Pick<Place, 'id' | 'kind'>, direction: PlaceFilterDirection): PlaceFilter {
+  if (place.kind === 'home') {
+    return direction === 'start' ? 'home_start' : direction === 'end' ? 'home_end' : 'home_any';
+  }
+  return `${place.id}:${direction}`;
+}
 
 export interface TripFilters {
   range: DateRangePreset | null;
@@ -36,7 +67,7 @@ export interface TripFilters {
   light: TimeOfDayFilter | null;
   efficiency: EfficiencyBucket | null;
   assisted: AssistedFilter | null;
-  place: HomePlaceFilter | null;
+  place: PlaceFilter | null;
   /** Uppercase ISO 3166-1 alpha-2 code (e.g. "ES"). */
   country: string | null;
   temp: TempBucket | null;
@@ -85,7 +116,6 @@ const VALID_WHEN = new Set<string>(['weekday', 'weekend']);
 const VALID_LIGHT = new Set<string>(['day', 'night']);
 const VALID_EFFICIENCY = new Set<string>(['under150', '150-200', 'over200']);
 const VALID_ASSISTED = new Set<string>(['yes', 'no', 'mostly']);
-const VALID_PLACE = new Set<string>(['home_start', 'home_end', 'home_any']);
 const VALID_TEMP = new Set<string>(['cold', 'mild', 'hot']);
 const VALID_SORT = new Set<string>(['newest', 'oldest', 'distance', 'duration', 'efficiency']);
 
@@ -254,16 +284,35 @@ function matchesAssisted(trip: Trip, filter: AssistedFilter): boolean {
   }
 }
 
-function matchesPlace(trip: Trip, place: HomePlaceFilter, settings: AppSettings): boolean {
-  const startHome = isAtHome(trip.start_lat, trip.start_lon, settings);
-  const endHome = isAtHome(trip.end_lat, trip.end_lon, settings);
-  switch (place) {
-    case 'home_start':
-      return startHome;
-    case 'home_end':
-      return endHome;
-    case 'home_any':
-      return startHome || endHome;
+function matchesPlace(trip: Trip, place: PlaceFilter, settings: AppSettings, places?: readonly Place[]): boolean {
+  const parsed = parsePlaceFilter(place);
+  if (!parsed) return false;
+
+  let startMatch = false;
+  let endMatch = false;
+
+  if (parsed.target === 'home') {
+    if (places !== undefined) {
+      const home = findHomePlace(places);
+      if (!home) return false;
+      startMatch = matchPlace(trip.start_lat, trip.start_lon, places)?.id === home.id;
+      endMatch = matchPlace(trip.end_lat, trip.end_lon, places)?.id === home.id;
+    } else {
+      startMatch = isAtHome(trip.start_lat, trip.start_lon, settings);
+      endMatch = isAtHome(trip.end_lat, trip.end_lon, settings);
+    }
+  } else if (parsed.id !== null && places && places.length > 0) {
+    startMatch = matchPlace(trip.start_lat, trip.start_lon, places)?.id === parsed.id;
+    endMatch = matchPlace(trip.end_lat, trip.end_lon, places)?.id === parsed.id;
+  }
+
+  switch (parsed.direction) {
+    case 'start':
+      return startMatch;
+    case 'end':
+      return endMatch;
+    case 'any':
+      return startMatch || endMatch;
   }
 }
 
@@ -282,6 +331,7 @@ function matchesTemp(trip: Trip, bucket: TempBucket): boolean {
 
 export interface FilterTripsOptions {
   settings: AppSettings;
+  places?: readonly Place[];
   now?: number;
   countryIndex?: ReadonlyMap<number, TripCountries>;
 }
@@ -289,7 +339,7 @@ export interface FilterTripsOptions {
 /** Apply all active filters and sort order to a trip list without mutating the input array. */
 export function filterAndSortTrips(trips: readonly Trip[], filters: TripFilters, options: FilterTripsOptions): Trip[] {
   const now = options.now ?? Date.now();
-  const { settings, countryIndex } = options;
+  const { settings, places, countryIndex } = options;
   const needsStartParts = Boolean(filters.range || filters.when || filters.light);
 
   const matched: Trip[] = [];
@@ -318,7 +368,7 @@ export function filterAndSortTrips(trips: readonly Trip[], filters: TripFilters,
     if (filters.distance && !matchesDistance(trip, filters.distance)) continue;
     if (filters.efficiency && !matchesEfficiency(trip, filters.efficiency)) continue;
     if (filters.assisted && !matchesAssisted(trip, filters.assisted)) continue;
-    if (filters.place && !matchesPlace(trip, filters.place, settings)) continue;
+    if (filters.place && !matchesPlace(trip, filters.place, settings, places)) continue;
     if (filters.country) {
       const info = countryIndex?.get(trip.id) ?? tripCountries(trip);
       if (!info.codes.includes(filters.country)) continue;
@@ -444,8 +494,8 @@ export function parseTripFilters(search: string): TripFilters {
   }
 
   const rawPlace = params.get('place');
-  if (rawPlace && VALID_PLACE.has(rawPlace)) {
-    next.place = rawPlace as HomePlaceFilter;
+  if (rawPlace && parsePlaceFilter(rawPlace)) {
+    next.place = rawPlace as PlaceFilter;
   }
 
   const rawCountry = params.get('country')?.trim().toUpperCase() ?? null;
@@ -563,8 +613,28 @@ const SORT_LABEL: Record<TripSort, string> = {
   efficiency: 'Most efficient',
 };
 
+function formatPlaceChipLabel(place: PlaceFilter, places: readonly Place[], homeLabel = 'Home'): string {
+  const parsed = parsePlaceFilter(place);
+  if (!parsed) return place;
+  if (parsed.target === 'home') {
+    const home = findHomePlace(places);
+    if (!home?.name) {
+      return PLACE_LABEL[place as HomePlaceFilter];
+    }
+    const name = placeDisplayName(home, homeLabel);
+    if (parsed.direction === 'start') return `From ${name}`;
+    if (parsed.direction === 'end') return `To ${name}`;
+    return name;
+  }
+  const found = places.find((p) => p.id === parsed.id);
+  const name = found ? placeDisplayName(found, homeLabel) : `#${parsed.id}`;
+  if (parsed.direction === 'start') return `From ${name}`;
+  if (parsed.direction === 'end') return `To ${name}`;
+  return name;
+}
+
 /** Build dismissible chips representing active filters and non-default sort. */
-export function buildActiveFilterChips(filters: TripFilters): ActiveFilterChip[] {
+export function buildActiveFilterChips(filters: TripFilters, places: readonly Place[] = []): ActiveFilterChip[] {
   const chips: ActiveFilterChip[] = [];
 
   if (filters.range) {
@@ -638,7 +708,7 @@ export function buildActiveFilterChips(filters: TripFilters): ActiveFilterChip[]
   if (filters.place) {
     chips.push({
       key: 'place',
-      label: PLACE_LABEL[filters.place],
+      label: formatPlaceChipLabel(filters.place, places),
       clear: (f) => ({ ...f, place: null }),
     });
   }

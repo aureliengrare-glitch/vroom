@@ -182,7 +182,9 @@ function buildTrips(deltaMs: number): Trip[] {
   for (let i = 1; i <= 60; i++) {
     const startMs = oldestMs - i * 3 * dayMs;
     const isWeekendTrip = i % 5 === 0;
-    const dist = isWeekendTrip ? 74 + (i % 7) * 8 : 22 + (i % 6) * 5;
+    const isShopTrip = !isWeekendTrip && i % 4 === 0;
+    const isFrequentUnnamed = !isWeekendTrip && !isShopTrip && i % 7 === 0;
+    const dist = isWeekendTrip ? 74 + (i % 7) * 8 : isShopTrip ? 8 + (i % 4) * 2 : 22 + (i % 6) * 5;
     const durationMin = isWeekendTrip ? Math.round((dist / 78) * 60) : Math.round((dist / 42) * 60);
     const endMs = startMs + durationMin * 60_000;
     const whPerKm = Math.round((isWeekendTrip ? 168 + (i % 5) * 4 : 152 + (i % 4) * 5) * 10) / 10;
@@ -196,14 +198,16 @@ function buildTrips(deltaMs: number): Trip[] {
     const assistedRatio = isWeekendTrip ? 0.78 - (i % 3) * 0.05 : 0.56 + (i % 4) * 0.06;
     const assistedKm = Math.round(dist * assistedRatio * 10) / 10;
     const assistedPct = Math.round((assistedKm / dist) * 1000) / 10;
+    const endLat = isWeekendTrip ? 40.631 : isShopTrip ? 40.4253 : isFrequentUnnamed ? 40.4722 : 40.4388;
+    const endLon = isWeekendTrip ? -3.998 : isShopTrip ? -3.6908 : isFrequentUnnamed ? -3.6825 : -3.677;
     extra.push({
       id: 1000 - i,
       started_at: new Date(startMs).toISOString(),
       ended_at: new Date(endMs).toISOString(),
       start_lat: 40.415,
       start_lon: -3.71,
-      end_lat: isWeekendTrip ? 40.631 : 40.4388,
-      end_lon: isWeekendTrip ? -3.998 : -3.677,
+      end_lat: endLat,
+      end_lon: endLon,
       start_odometer_km: startOdo,
       end_odometer_km: endOdo,
       distance_km: Math.round(dist * 10) / 10,
@@ -214,9 +218,9 @@ function buildTrips(deltaMs: number): Trip[] {
       energy_used_kwh: energyUsed,
       wh_per_km: whPerKm,
       avg_outside_temp_c: Math.round((14 + 6 * Math.sin(i * 0.25)) * 10) / 10,
-      dest_name: isWeekendTrip ? 'Sierra de Guadarrama' : i % 2 === 0 ? 'Work' : 'Home',
-      dest_lat: isWeekendTrip ? 40.631 : 40.4388,
-      dest_lon: isWeekendTrip ? -3.998 : -3.677,
+      dest_name: isWeekendTrip ? 'Sierra de Guadarrama' : null,
+      dest_lat: isWeekendTrip ? 40.631 : null,
+      dest_lon: isWeekendTrip ? -3.998 : null,
       assisted_km: assistedKm,
       assisted_pct: assistedPct,
       assisted_reset_detected: 0,

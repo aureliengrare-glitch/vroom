@@ -8,6 +8,7 @@
  */
 import { type ChildProcess, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { seedMockPlaces } from '../src/mock/places.ts';
 
 // Load .env here so the defaults below never override values the developer set there.
 if (existsSync('.env')) process.loadEnvFile('.env');
@@ -51,6 +52,12 @@ const serverEnv: NodeJS.ProcessEnv = {
   ...(mock ? { UPSTREAM_URL: `http://127.0.0.1:${mockPort}` } : {}),
 };
 
-if (mock) run('mock', process.execPath, ['--watch', 'src/mock/upstream.ts'], { MOCK_PORT: mockPort });
+if (mock) {
+  const dataDir = process.env.DATA_DIR ?? './data';
+  if (seedMockPlaces(dataDir)) {
+    process.stdout.write(`[mock] seeded sample places in ${dataDir}\n`);
+  }
+  run('mock', process.execPath, ['--watch', 'src/mock/upstream.ts'], { MOCK_PORT: mockPort });
+}
 run('api', process.execPath, ['--watch', 'src/server/main.ts'], serverEnv);
 run('web', process.execPath, ['node_modules/vite/bin/vite.js'], {});
