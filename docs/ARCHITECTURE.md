@@ -17,6 +17,10 @@ Single-user, a single Tesla. A local ingestor (the companion stack in `telemetry
 
 Non-goals: multiple users, commands to the car, offline telemetry caching.
 
+### v0.9.1 changes
+
+- **Automatic place suggestions removed**: removed client-side place clustering (`computePlaceSuggestions`), suggestion prompts in Trips and Settings, `POST /api/places/dismissed-suggestions`, and `dismissedSuggestions` from `/api/settings` and `/api/places`. Schema v8 keeps the `dismissed_place_suggestions` table untouched (no destructive migration). Manual place creation from Settings, from a trip, and from the car's last position is unchanged.
+
 ### v0.9.0 additions
 
 - **Named places (`places`, `dismissed_place_suggestions`, `src/shared/places.ts`, `src/server/places/*`)**:

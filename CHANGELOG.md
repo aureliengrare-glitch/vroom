@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Public product site at [usevroom.app](https://usevroom.app).
 
+## [0.9.1] - 2026-12-01
+
+### Removed
+
+- Automatic suggestions to name frequent places have been removed for now. You can still create places manually from Settings, from a trip, or from the car's last position.
+
 ## [0.9.0] - 2026-12-01
 
 ### Added
@@ -169,7 +175,8 @@ First public release of Vroom, a self-hosted dashboard for Tesla vehicles only. 
 - Passkey sign-in (Face ID) for a single owner.
 - An installable app you host yourself.
 
-[Unreleased]: https://github.com/iamaurelien/vroom/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/iamaurelien/vroom/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/iamaurelien/vroom/releases/tag/v0.9.1
 [0.9.0]: https://github.com/iamaurelien/vroom/releases/tag/v0.9.0
 [0.8.0]: https://github.com/iamaurelien/vroom/releases/tag/v0.8.0
 [0.7.1]: https://github.com/iamaurelien/vroom/releases/tag/v0.7.1
