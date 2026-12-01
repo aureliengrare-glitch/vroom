@@ -7,7 +7,7 @@ import { seedMockPlaces } from '../../src/mock/places.ts';
 import { MIGRATIONS, migrate, SqliteAuthStore } from '../../src/server/auth/store.ts';
 import { SqlitePlacesStore } from '../../src/server/places/store.ts';
 import { SqliteSettingsStore } from '../../src/server/settings/store.ts';
-import { MAX_PLACES, type Place, suggestionClusterKey } from '../../src/shared/places.ts';
+import { MAX_PLACES, type Place } from '../../src/shared/places.ts';
 import { DEFAULT_HOME_RADIUS_M } from '../../src/shared/settings.ts';
 import { buildTestApp, TEST_ORIGIN } from '../helpers/app.ts';
 
@@ -239,7 +239,7 @@ describe('places API CRUD, auth, CSRF, and validation', () => {
     expect(badDelete.status).toBe(415);
   });
 
-  it('supports create, list (Home first), update, delete, and dismissed suggestions', async () => {
+  it('supports create, list (Home first), update, and delete', async () => {
     const { app, tsid } = authenticatedApp();
 
     // Create a user place first, then add Home -> list still puts Home first
@@ -262,7 +262,7 @@ describe('places API CRUD, auth, CSRF, and validation', () => {
 
     const listRes = await app.request('/api/places', { headers: { Cookie: `tsid=${tsid}` } });
     expect(listRes.status).toBe(200);
-    const listed = (await listRes.json()) as { places: Place[]; dismissedSuggestions: string[] };
+    const listed = (await listRes.json()) as { places: Place[] };
     expect(listed.places.map((p) => p.kind)).toEqual(['home', 'user']);
 
     // Update user place
@@ -276,16 +276,6 @@ describe('places API CRUD, auth, CSRF, and validation', () => {
     expect(updated.name).toBe('Office');
     expect(updated.icon).toBe('star');
     expect(updated.radiusM).toBe(300);
-
-    // Dismiss suggestion key
-    const key = suggestionClusterKey(40.4722, -3.6825);
-    const dismissRes = await app.request('/api/places/dismissed-suggestions', {
-      method: 'POST',
-      headers: jsonHeaders(tsid),
-      body: JSON.stringify({ key }),
-    });
-    expect(dismissRes.status).toBe(200);
-    expect(((await dismissRes.json()) as { dismissedSuggestions: string[] }).dismissedSuggestions).toEqual([key]);
 
     // Delete user place (no confirm required)
     const delRes = await app.request(`/api/places/${work.id}`, {

@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { classifyCharge } from '../../src/shared/charging.ts';
 import {
-  computePlaceSuggestions,
   matchChargePlace,
   matchParkingPlace,
   matchPlace,
@@ -10,8 +9,6 @@ import {
   type Place,
   placeCircleGeoJson,
   placeDisplayName,
-  SUGGESTION_KEY_PATTERN,
-  suggestionClusterKey,
 } from '../../src/shared/places.ts';
 import { DEFAULT_SETTINGS } from '../../src/shared/settings.ts';
 import type { Charge, ParkingSession, SentryEvent, Trip } from '../../src/shared/upstream-types.ts';
@@ -20,7 +17,6 @@ import type { Charge, ParkingSession, SentryEvent, Trip } from '../../src/shared
 const HOME_PT = { lat: 40.415, lon: -3.71 };
 const WORK_PT = { lat: 40.4388, lon: -3.677 };
 const SHOP_PT = { lat: 40.4253, lon: -3.6908 };
-const AWAY_PT = { lat: 40.4722, lon: -3.6825 };
 
 function makePlace(patch: Partial<Place> & Pick<Place, 'id' | 'lat' | 'lon'>): Place {
   return {
@@ -112,71 +108,6 @@ describe('matchPlace and overlap tie-breaking', () => {
     expect(classifyCharge(acAtWork, settings)).toBe('ac_other');
     expect(matchChargePlace(acAtWork, [work])?.name).toBe('Work');
   });
-});
-
-describe('computePlaceSuggestions', () => {
-  it('proposes clusters with >= 3 visits across >= 2 distinct trips/sessions outside existing places', () => {
-    const home = makePlace({ id: 1, kind: 'home', name: null, icon: 'home', ...HOME_PT });
-    const trips = [
-      { id: 1, start_lat: HOME_PT.lat, start_lon: HOME_PT.lon, end_lat: AWAY_PT.lat, end_lon: AWAY_PT.lon },
-      { id: 2, start_lat: AWAY_PT.lat + 0.0002, start_lon: AWAY_PT.lon, end_lat: HOME_PT.lat, end_lon: HOME_PT.lon },
-      { id: 3, start_lat: HOME_PT.lat, start_lon: HOME_PT.lon, end_lat: AWAY_PT.lat - 0.0002, end_lon: AWAY_PT.lon },
-    ];
-    const placesSnapshot = [home];
-    const suggestions = computePlaceSuggestions({ trips, places: placesSnapshot });
-    expect(suggestions).toHaveLength(1);
-    const s = suggestions[0];
-    expect(s?.visitCount).toBe(3);
-    expect(s?.sourceCount).toBe(3);
-    expect(s?.key).toMatch(SUGGESTION_KEY_PATTERN);
-    // Opaque key never contains coordinates
-    expect(s?.key).not.toContain('40.4');
-    // Pure: never auto-creates places
-    expect(placesSnapshot).toHaveLength(1);
-  });
-
-  it('requires at least 3 visits AND at least 2 distinct sources', () => {
-    // 2 visits across 2 trips -> below minVisits (3)
-    const twoVisits = [
-      { id: 1, start_lat: AWAY_PT.lat, start_lon: AWAY_PT.lon, end_lat: HOME_PT.lat, end_lon: HOME_PT.lon },
-      { id: 2, start_lat: AWAY_PT.lat, start_lon: AWAY_PT.lon, end_lat: HOME_PT.lat, end_lon: HOME_PT.lon },
-    ];
-    expect(computePlaceSuggestions({ trips: twoVisits, places: [] })).toEqual([]);
-
-    // Same round trip twice at start+end = 2 visits from 1 source; add 1 more from same source still < 2 sources
-    const oneSource = [
-      { id: 10, start_lat: AWAY_PT.lat, start_lon: AWAY_PT.lon, end_lat: AWAY_PT.lat, end_lon: AWAY_PT.lon },
-    ];
-    expect(computePlaceSuggestions({ trips: oneSource, places: [], minVisits: 2, minSources: 2 })).toEqual([]);
-
-    // Combine trip + parking + charge at the same spot = 3 visits, 3 distinct sources -> qualifies
-    const mixed = computePlaceSuggestions({
-      trips: [{ id: 1, start_lat: HOME_PT.lat, start_lon: HOME_PT.lon, end_lat: AWAY_PT.lat, end_lon: AWAY_PT.lon }],
-      parking: [{ id: 1, lat: AWAY_PT.lat, lon: AWAY_PT.lon }],
-      charges: [{ id: 1, lat: AWAY_PT.lat, lon: AWAY_PT.lon }],
-      places: [],
-    });
-    expect(mixed).toHaveLength(1);
-    expect(mixed[0]?.visitCount).toBe(3);
-    expect(mixed[0]?.sourceCount).toBe(3);
-  });
-
-  it('excludes points inside existing places and dismissed clusters', () => {
-    const existing = [makePlace({ id: 1, name: 'Office', ...AWAY_PT, radiusM: 150 })];
-    const trips = [
-      { id: 1, start_lat: AWAY_PT.lat, start_lon: AWAY_PT.lon, end_lat: SHOP_PT.lat, end_lon: SHOP_PT.lon },
-      { id: 2, start_lat: AWAY_PT.lat, start_lon: AWAY_PT.lon, end_lat: SHOP_PT.lat, end_lon: SHOP_PT.lon },
-      { id: 3, start_lat: AWAY_PT.lat, start_lon: AWAY_PT.lon, end_lat: SHOP_PT.lat, end_lon: SHOP_PT.lon },
-    ];
-    const first = computePlaceSuggestions({ trips, places: existing });
-    expect(first).toHaveLength(1);
-    const key = first[0]?.key ?? '';
-    expect(key).toBe(suggestionClusterKey(SHOP_PT.lat, SHOP_PT.lon));
-
-    const afterDismiss = computePlaceSuggestions({ trips, places: existing, dismissedKeys: [key] });
-    expect(afterDismiss).toEqual([]);
-  });
-
   it('builds a closed GeoJSON circle polygon for the map radius preview', () => {
     const feature = placeCircleGeoJson(HOME_PT.lat, HOME_PT.lon, 200, 24);
     const ring = feature.geometry.coordinates[0] ?? [];

@@ -2,13 +2,11 @@ import {
   type CreatePlaceRequest,
   DEFAULT_PLACE_RADIUS_M,
   type DeletePlaceRequest,
-  type DismissSuggestionRequest,
   isPlaceIcon,
   PLACE_NAME_MAX,
   PLACE_NAME_MIN,
   PLACE_RADIUS_MAX_M,
   PLACE_RADIUS_MIN_M,
-  SUGGESTION_KEY_PATTERN,
   type UpdatePlaceRequest,
 } from '../../shared/places.ts';
 
@@ -16,7 +14,6 @@ export type PlaceIdValidation = { ok: true; id: number } | { ok: false; reason: 
 export type CreatePlaceValidation = { ok: true; value: CreatePlaceRequest } | { ok: false; reason: string };
 export type UpdatePlaceValidation = { ok: true; value: UpdatePlaceRequest } | { ok: false; reason: string };
 export type DeletePlaceValidation = { ok: true; value: DeletePlaceRequest } | { ok: false; reason: string };
-export type DismissSuggestionValidation = { ok: true; value: DismissSuggestionRequest } | { ok: false; reason: string };
 
 const POSITIVE_INT_RE = /^[1-9]\d*$/;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional check rejecting ASCII/C1 control chars in place names
@@ -154,15 +151,4 @@ export function validateDeletePlace(body: unknown): DeletePlaceValidation {
     return { ok: true, value: { confirm: body.confirm } };
   }
   return { ok: true, value: {} };
-}
-
-export function validateDismissSuggestion(body: unknown): DismissSuggestionValidation {
-  if (!isRecord(body)) return { ok: false, reason: 'body must be a JSON object' };
-  for (const key of Object.keys(body)) {
-    if (key !== 'key') return { ok: false, reason: `unknown field: ${key}` };
-  }
-  if (typeof body.key !== 'string' || !SUGGESTION_KEY_PATTERN.test(body.key)) {
-    return { ok: false, reason: 'invalid suggestion key' };
-  }
-  return { ok: true, value: { key: body.key } };
 }

@@ -3,13 +3,7 @@ import { readJsonBody } from '../http/body.ts';
 import type { AppEnv } from '../http/env.ts';
 import type { SettingsStore } from '../settings/store.ts';
 import type { PlacesStore } from './store.ts';
-import {
-  validateCreatePlace,
-  validateDeletePlace,
-  validateDismissSuggestion,
-  validatePlaceId,
-  validateUpdatePlace,
-} from './validate.ts';
+import { validateCreatePlace, validateDeletePlace, validatePlaceId, validateUpdatePlace } from './validate.ts';
 
 /**
  * Authenticated named-places API (/api/places*).
@@ -22,7 +16,6 @@ export function placesRoutes(deps: { places: PlacesStore; settings: SettingsStor
   app.get('/places', (c) =>
     c.json({
       places: deps.places.list(),
-      dismissedSuggestions: deps.places.listDismissedSuggestions(),
     }),
   );
 
@@ -48,15 +41,6 @@ export function placesRoutes(deps: { places: PlacesStore; settings: SettingsStor
       },
       201,
     );
-  });
-
-  app.post('/places/dismissed-suggestions', async (c) => {
-    const body = await readJsonBody(c);
-    if (!body.ok) return body.response;
-    const validated = validateDismissSuggestion(body.body);
-    if (!validated.ok) return c.json({ error: 'bad_request', reason: validated.reason }, 400);
-    deps.places.dismissSuggestion(validated.value.key, deps.now());
-    return c.json({ dismissedSuggestions: deps.places.listDismissedSuggestions() });
   });
 
   app.patch('/places/:id', async (c) => {

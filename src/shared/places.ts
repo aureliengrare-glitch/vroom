@@ -1,5 +1,5 @@
 /**
- * Named places model, coordinate matching, and frequent-place suggestions.
+ * Named places model and coordinate matching.
  * Pure isomorphic module (no DOM or Node imports), shared by the server and PWA.
  */
 
@@ -45,11 +45,6 @@ export interface DeletePlaceRequest {
 
 export interface PlacesListResponse {
   places: Place[];
-  dismissedSuggestions: string[];
-}
-
-export interface DismissSuggestionRequest {
-  key: string;
 }
 
 export const PLACE_NAME_MIN = 1;
@@ -59,18 +54,11 @@ export const PLACE_RADIUS_MAX_M = 10_000;
 export const DEFAULT_PLACE_RADIUS_M = 150;
 export const MAX_PLACES = 50;
 
-export const SUGGESTION_EPS_M = 150;
-export const SUGGESTION_MIN_VISITS = 3;
-export const SUGGESTION_MIN_SOURCES = 2;
-export const SUGGESTION_MAX_COUNT = 5;
-export const SUGGESTION_KEY_PATTERN = /^c_[0-9a-f]{16}$/;
-
 export const PLACES_ROUTES = {
   list: '/api/places', // GET
   create: '/api/places', // POST
   itemPattern: '/api/places/:id', // PATCH, DELETE
   item: (id: number) => `/api/places/${id}`,
-  dismissSuggestion: '/api/places/dismissed-suggestions', // POST { key }
 } as const;
 
 const PLACE_ICON_SET = new Set<string>(PLACE_ICONS);
@@ -200,159 +188,6 @@ export function matchParkingPlace(
 
 export function matchSentryPlace(event: Pick<SentryEvent, 'lat' | 'lon'>, places: readonly Place[]): Place | null {
   return matchPlace(event.lat, event.lon, places);
-}
-
-/**
- * Deterministic, opaque cluster key from quantized coordinates (~200 m grid).
- * Uses two independent 32-bit FNV-1a hashes so raw coordinates never leave the client
- * or enter dismissal storage/logs.
- */
-export function suggestionClusterKey(lat: number, lon: number): string {
-  const latCell = Math.round(lat * 500);
-  const lonCell = Math.round(lon * 500);
-  const raw = `${latCell}:${lonCell}`;
-
-  let h1 = 0x811c9dc5;
-  let h2 = 0x01000193;
-  for (let i = 0; i < raw.length; i++) {
-    const code = raw.charCodeAt(i);
-    h1 ^= code;
-    h1 = Math.imul(h1, 0x01000193) >>> 0;
-    h2 ^= code + i * 31;
-    h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
-  }
-  return `c_${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
-}
-
-export interface PlaceSuggestion {
-  key: string;
-  lat: number;
-  lon: number;
-  visitCount: number;
-  sourceCount: number;
-}
-
-export interface PlaceSuggestionInput {
-  trips?: readonly Pick<Trip, 'id' | 'start_lat' | 'start_lon' | 'end_lat' | 'end_lon'>[];
-  parking?: readonly Pick<ParkingSession, 'id' | 'lat' | 'lon'>[];
-  charges?: readonly Pick<Charge, 'id' | 'lat' | 'lon'>[];
-  places: readonly Place[];
-  dismissedKeys?: readonly string[] | ReadonlySet<string>;
-  epsM?: number;
-  minVisits?: number;
-  minSources?: number;
-  maxSuggestions?: number;
-}
-
-interface RawEndpoint {
-  lat: number;
-  lon: number;
-  sourceKey: string;
-}
-
-interface ClusterAcc {
-  latSum: number;
-  lonSum: number;
-  count: number;
-  sources: Set<string>;
-}
-
-/**
- * Pure clustering over already loaded trips, parking sessions, and charges.
- * Proposes frequent unnamed spots (>= 3 visits across >= 2 distinct trips/sessions)
- * that are outside existing places and not dismissed. Never auto-creates places.
- */
-export function computePlaceSuggestions(input: PlaceSuggestionInput): PlaceSuggestion[] {
-  const epsM = input.epsM ?? SUGGESTION_EPS_M;
-  const minVisits = input.minVisits ?? SUGGESTION_MIN_VISITS;
-  const minSources = input.minSources ?? SUGGESTION_MIN_SOURCES;
-  const maxSuggestions = input.maxSuggestions ?? SUGGESTION_MAX_COUNT;
-  const dismissed =
-    input.dismissedKeys instanceof Set ? input.dismissedKeys : new Set<string>(input.dismissedKeys ?? []);
-
-  const points: RawEndpoint[] = [];
-  const pushPoint = (lat: number | null | undefined, lon: number | null | undefined, sourceKey: string) => {
-    if (!isValidCoords(lat, lon) || typeof lon !== 'number') return;
-    // Ignore sentinel (0, 0) coordinates from missing GPS locks.
-    if (lat === 0 && lon === 0) return;
-    if (matchPlace(lat, lon, input.places) !== null) return;
-    points.push({ lat, lon, sourceKey });
-  };
-
-  for (const trip of input.trips ?? []) {
-    pushPoint(trip.start_lat, trip.start_lon, `trip:${trip.id}`);
-    pushPoint(trip.end_lat, trip.end_lon, `trip:${trip.id}`);
-  }
-  for (const session of input.parking ?? []) {
-    pushPoint(session.lat, session.lon, `parking:${session.id}`);
-  }
-  for (const charge of input.charges ?? []) {
-    pushPoint(charge.lat, charge.lon, `charge:${charge.id}`);
-  }
-
-  if (points.length < minVisits) return [];
-
-  // Deterministic ordering so clustering never depends on input array ordering.
-  points.sort((a, b) => {
-    if (a.lat !== b.lat) return a.lat - b.lat;
-    if (a.lon !== b.lon) return a.lon - b.lon;
-    return a.sourceKey < b.sourceKey ? -1 : a.sourceKey > b.sourceKey ? 1 : 0;
-  });
-
-  const clusters: ClusterAcc[] = [];
-  for (const pt of points) {
-    let joined: ClusterAcc | null = null;
-    let bestDist = Number.POSITIVE_INFINITY;
-    for (const cluster of clusters) {
-      const cLat = cluster.latSum / cluster.count;
-      const cLon = cluster.lonSum / cluster.count;
-      const d = haversineM(pt.lat, pt.lon, cLat, cLon);
-      if (d <= epsM && d < bestDist) {
-        joined = cluster;
-        bestDist = d;
-      }
-    }
-    if (joined) {
-      joined.latSum += pt.lat;
-      joined.lonSum += pt.lon;
-      joined.count += 1;
-      joined.sources.add(pt.sourceKey);
-    } else {
-      clusters.push({
-        latSum: pt.lat,
-        lonSum: pt.lon,
-        count: 1,
-        sources: new Set([pt.sourceKey]),
-      });
-    }
-  }
-
-  const results: PlaceSuggestion[] = [];
-  const seenKeys = new Set<string>();
-  for (const cluster of clusters) {
-    if (cluster.count < minVisits || cluster.sources.size < minSources) continue;
-    const lat = cluster.latSum / cluster.count;
-    const lon = cluster.lonSum / cluster.count;
-    if (matchPlace(lat, lon, input.places) !== null) continue;
-    const key = suggestionClusterKey(lat, lon);
-    if (dismissed.has(key) || seenKeys.has(key)) continue;
-    seenKeys.add(key);
-    results.push({
-      key,
-      lat,
-      lon,
-      visitCount: cluster.count,
-      sourceCount: cluster.sources.size,
-    });
-  }
-
-  results.sort((a, b) => {
-    if (b.visitCount !== a.visitCount) return b.visitCount - a.visitCount;
-    if (b.sourceCount !== a.sourceCount) return b.sourceCount - a.sourceCount;
-    return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
-  });
-
-  return results.slice(0, maxSuggestions);
 }
 
 /** Build a GeoJSON Polygon approximating a circle of `radiusM` metres around (lat, lon). */

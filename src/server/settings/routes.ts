@@ -22,7 +22,6 @@ export function settingsRoutes(deps: {
     settings: deps.settings.get(),
     chargeCosts: deps.settings.listChargeCosts(),
     places: deps.places.list(),
-    dismissedSuggestions: deps.places.listDismissedSuggestions(),
   });
 
   app.get('/settings', (c) => c.json(respond()));

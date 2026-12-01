@@ -66,7 +66,6 @@ export interface SettingsResponse {
   settings: AppSettings;
   chargeCosts: ChargeCostOverride[];
   places: Place[];
-  dismissedSuggestions: string[];
 }
 
 /** Body of POST /api/charge-costs: cost null deletes the override. */
