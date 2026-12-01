@@ -7,6 +7,7 @@
 
 import type { LanguagePref } from './i18n/locales.ts';
 import { DEFAULT_NOTIFICATION_PREFS, type NotificationPrefs, type NotificationPrefsPatch } from './notifications.ts';
+import type { Place } from './places.ts';
 
 export interface AppSettings {
   /** ISO 4217 code shown after amounts, e.g. "EUR". */
@@ -64,6 +65,8 @@ export interface ChargeCostOverride {
 export interface SettingsResponse {
   settings: AppSettings;
   chargeCosts: ChargeCostOverride[];
+  places: Place[];
+  dismissedSuggestions: string[];
 }
 
 /** Body of POST /api/charge-costs: cost null deletes the override. */

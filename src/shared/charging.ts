@@ -6,8 +6,11 @@
  */
 
 import { type MessageKey, t } from './i18n/runtime.ts';
+import { haversineM, matchPlace } from './places.ts';
 import type { AppSettings, ChargeCostOverride } from './settings.ts';
 import type { Charge } from './upstream-types.ts';
+
+export { haversineM };
 
 export type ChargerClass = 'supercharger' | 'dc' | 'home' | 'ac_other';
 
@@ -32,17 +35,6 @@ export const CHARGER_CLASS_LABEL: Record<ChargerClass, string> = {
 /** Classes in the order the monthly share is shown. */
 export const CHARGER_CLASSES: readonly ChargerClass[] = ['home', 'supercharger', 'dc', 'ac_other'];
 
-const EARTH_RADIUS_M = 6_371_000;
-
-/** Great-circle distance in metres (haversine). */
-export function haversineM(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const toRad = (d: number) => (d * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLon = toRad(lon2 - lon1);
-  const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
-  return 2 * EARTH_RADIUS_M * Math.asin(Math.min(1, Math.sqrt(a)));
-}
-
 export function hasHome(settings: AppSettings): boolean {
   return settings.homeLat !== null && settings.homeLon !== null;
 }
@@ -53,12 +45,23 @@ export function isAtHome(
   lon: number | null | undefined,
   settings: AppSettings,
 ): boolean {
-  const { homeLat, homeLon } = settings;
+  const { homeLat, homeLon, homeRadiusM } = settings;
   if (homeLat === null || homeLon === null) return false;
-  if (typeof lat !== 'number' || typeof lon !== 'number' || !Number.isFinite(lat) || !Number.isFinite(lon)) {
-    return false;
-  }
-  return haversineM(lat, lon, homeLat, homeLon) <= settings.homeRadiusM;
+  return (
+    matchPlace(lat, lon, [
+      {
+        id: 0,
+        kind: 'home',
+        name: null,
+        icon: 'home',
+        lat: homeLat,
+        lon: homeLon,
+        radiusM: homeRadiusM,
+        createdAt: 0,
+        updatedAt: 0,
+      },
+    ]) !== null
+  );
 }
 
 /** Display class of a session; null when the ingestor gave none (older ingestor or open session). */
