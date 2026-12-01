@@ -488,6 +488,10 @@ export const en = {
     noAssistedMonth: 'No assisted data this month',
     notEnoughParked: 'Not enough parked duration',
     whKm: 'Wh/km',
+    total: 'Total',
+    weekPeriod: 'Week {week} · {date}',
+    lineChartLabel: 'Line chart ({unit})',
+    barChartLabel: 'Bar chart ({unit})',
   },
   settings: {
     title: 'Settings',

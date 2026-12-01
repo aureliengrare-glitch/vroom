@@ -486,6 +486,10 @@ export const de: Messages = {
     noAssistedMonth: 'Keine Assistenzdaten in diesem Monat',
     notEnoughParked: 'Zu wenig Parkdauer',
     whKm: 'Wh/km',
+    total: 'Gesamt',
+    weekPeriod: 'KW {week} · {date}',
+    lineChartLabel: 'Liniendiagramm ({unit})',
+    barChartLabel: 'Balkendiagramm ({unit})',
   },
   settings: {
     title: 'Einstellungen',

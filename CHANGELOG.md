@@ -11,6 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Public product site at [usevroom.app](https://usevroom.app).
 
+## [0.7.0] - 2026-11-30
+
+### Added
+
+- Touch-interactive charts on Stats: touch and drag along battery health, battery SoC, daily and weekly distance, weekly energy, charging share, and parking drain share charts to read the exact value and date or period in your chosen language and units.
+- Vertical swipes continue scrolling the page naturally, while horizontal drags scrub across data points with a vertical cursor, highlighted point or segment, and a tooltip that dismisses when you lift your finger or tap outside.
+
 ## [0.6.0] - 2026-11-30
 
 ### Added
@@ -121,7 +128,8 @@ First public release of Vroom, a self-hosted dashboard for Tesla vehicles only. 
 - Passkey sign-in (Face ID) for a single owner.
 - An installable app you host yourself.
 
-[Unreleased]: https://github.com/iamaurelien/vroom/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/iamaurelien/vroom/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/iamaurelien/vroom/releases/tag/v0.7.0
 [0.6.0]: https://github.com/iamaurelien/vroom/releases/tag/v0.6.0
 [0.5.1]: https://github.com/iamaurelien/vroom/releases/tag/v0.5.1
 [0.5.0]: https://github.com/iamaurelien/vroom/releases/tag/v0.5.0

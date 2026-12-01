@@ -488,6 +488,10 @@ export const pt: Messages = {
     noAssistedMonth: 'Não há dados de condução assistida este mês',
     notEnoughParked: 'Duração de estacionamento insuficiente',
     whKm: 'Wh/km',
+    total: 'Total',
+    weekPeriod: 'Sem. {week} · {date}',
+    lineChartLabel: 'Gráfico de linhas ({unit})',
+    barChartLabel: 'Gráfico de barras ({unit})',
   },
   settings: {
     title: 'Definições',
