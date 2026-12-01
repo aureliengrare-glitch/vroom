@@ -233,7 +233,6 @@ describe('settings routes', () => {
       settings: DEFAULT_SETTINGS,
       chargeCosts: [],
       places: [],
-      dismissedSuggestions: [],
     });
   });
 

@@ -23,8 +23,6 @@ export interface PlacesStore {
   create(input: CreatePlaceRequest, now: number): CreatePlaceResult;
   update(id: number, patch: UpdatePlaceRequest, now: number): UpdatePlaceResult;
   delete(id: number, confirm: boolean, now: number): DeletePlaceResult;
-  listDismissedSuggestions(): string[];
-  dismissSuggestion(clusterKey: string, now: number): void;
 }
 
 interface PlaceRow {
@@ -54,7 +52,7 @@ function mapPlace(row: PlaceRow): Place {
 }
 
 /**
- * Persistence for named places and dismissed suggestions in auth.sqlite (schema v8).
+ * Persistence for named places in auth.sqlite (schema v8).
  * Keeps the Home place mirrored with settings keys (homeLat, homeLon, homeRadiusM)
  * inside a single atomic transaction on every Home edit or deletion.
  */
@@ -191,22 +189,6 @@ export class SqlitePlacesStore implements PlacesStore {
       this.#db.exec('ROLLBACK');
       throw err;
     }
-  }
-
-  listDismissedSuggestions(): string[] {
-    const rows = this.#db
-      .prepare('SELECT cluster_key FROM dismissed_place_suggestions ORDER BY dismissed_at ASC, cluster_key ASC')
-      .all() as { cluster_key: string }[];
-    return rows.map((r) => r.cluster_key);
-  }
-
-  dismissSuggestion(clusterKey: string, now: number): void {
-    this.#db
-      .prepare(
-        `INSERT INTO dismissed_place_suggestions (cluster_key, dismissed_at) VALUES (?, ?)
-         ON CONFLICT(cluster_key) DO UPDATE SET dismissed_at = excluded.dismissed_at`,
-      )
-      .run(clusterKey, now);
   }
 
   #writeHomeSettingsMirror(lat: number | null, lon: number | null, radiusM: number, now: number): void {

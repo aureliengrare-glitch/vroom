@@ -2761,7 +2761,7 @@ body {
   line-height: 1.4;
 }
 
-/* Named places: manager list, map picker, icon picker, suggestions, trip actions */
+/* Named places: manager list, map picker, icon picker, trip actions */
 .place-icon {
   flex-shrink: 0;
 }
@@ -2957,44 +2957,6 @@ body {
   border-radius: var(--radius-sm);
   border: 1px solid var(--danger);
   background: var(--danger-bg);
-}
-
-.place-suggestion {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px 14px;
-  border-radius: var(--radius);
-  border: 1px solid var(--border-strong);
-  background: var(--surface);
-}
-
-.place-suggestion--inset {
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-}
-
-.place-suggestion__copy {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.place-suggestion__title {
-  font-size: 0.9rem;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.place-suggestion__meta {
-  font-size: 0.78rem;
-  color: var(--muted);
-}
-
-.place-suggestion__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 
 .trip-place-actions {

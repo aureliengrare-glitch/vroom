@@ -37,7 +37,7 @@ export interface AppDeps {
   store: AuthStore;
   /** Owner settings + manual charge costs (dashboard DB, not the ingestor). */
   settings: SettingsStore;
-  /** Named places + dismissed suggestions (dashboard DB, mirrored with Home settings). */
+  /** Named places (dashboard DB, mirrored with Home settings). */
   places: PlacesStore;
   /** Push subscriptions + notification state/log (dashboard DB). */
   pushStore: PushStore;
@@ -94,7 +94,6 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.on('POST', SETTINGS_ROUTES.save, requireJsonPostFromOrigin(config.origin));
   app.on('POST', SETTINGS_ROUTES.chargeCost, requireJsonPostFromOrigin(config.origin));
   app.on('POST', PLACES_ROUTES.create, requireJsonPostFromOrigin(config.origin));
-  app.on('POST', PLACES_ROUTES.dismissSuggestion, requireJsonPostFromOrigin(config.origin));
   app.on(
     ['PATCH', 'DELETE'],
     PLACES_ROUTES.itemPattern,
