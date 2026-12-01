@@ -27,7 +27,9 @@ import type {
   SentryEvent,
   SentryResponse,
   TelemetryEvent,
+  TeslaUsage,
   Trip,
+  TripRoute,
   TripsResponse,
   VehicleAlert,
 } from '../shared/upstream-types.ts';
@@ -537,6 +539,135 @@ function buildSentry(now: number): SentryEvent[] {
   ];
 }
 
+/** Deterministic PRNG (mulberry32) so mock trip routes stay reproducible for screenshots. */
+function seededRandom(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Generate a realistic, deterministic street-like route between a mock trip's start and end
+ * coordinates (40..120 points, smooth turns + curves, starting at start and ending at exact end).
+ */
+function generateMockTripRoute(trip: Trip): TripRoute {
+  if (trip.start_lat === null || trip.start_lon === null || trip.end_lat === null || trip.end_lon === null) {
+    return { trip_id: trip.id, points: [] };
+  }
+
+  const rand = seededRandom(trip.id * 2654435761 + 17);
+  const startLon = trip.start_lon;
+  const startLat = trip.start_lat;
+  const endLon = trip.end_lon;
+  const endLat = trip.end_lat;
+  const dLon = endLon - startLon;
+  const dLat = endLat - startLat;
+  const span = Math.hypot(dLon, dLat) || 0.02;
+  // Perpendicular unit vector for natural road offsets (capped to stay within a few km).
+  const perpLon = -dLat / span;
+  const perpLat = dLon / span;
+  const lateralCap = Math.min(span * 0.28, 0.022);
+
+  // Create 4 intermediate road waypoints with deliberate street-style bends and turns.
+  const turnSign = rand() > 0.5 ? 1 : -1;
+  const waypointFracs = [0.18, 0.42, 0.68, 0.86];
+  const waypointOffsets = [
+    turnSign * lateralCap * (0.45 + rand() * 0.35),
+    turnSign * lateralCap * (0.85 + rand() * 0.25),
+    -turnSign * lateralCap * (0.2 + rand() * 0.35),
+    -turnSign * lateralCap * (0.1 + rand() * 0.2),
+  ];
+
+  const anchors: [number, number][] = [[startLon, startLat]];
+  for (let i = 0; i < waypointFracs.length; i++) {
+    const f = waypointFracs[i] ?? 0.5;
+    const off = waypointOffsets[i] ?? 0;
+    anchors.push([startLon + dLon * f + perpLon * off, startLat + dLat * f + perpLat * off]);
+  }
+  anchors.push([endLon, endLat]);
+
+  // Target 48..108 total points depending on trip distance (within 40..120).
+  const distKm = trip.distance_km ?? 20;
+  const totalPoints = Math.max(48, Math.min(108, Math.round(44 + distKm * 0.9)));
+  const startSec = Math.floor(Date.parse(trip.started_at) / 1000);
+  const endSec = trip.ended_at ? Math.floor(Date.parse(trip.ended_at) / 1000) : startSec + totalPoints * 10;
+  const durSec = Math.max(totalPoints, endSec - startSec);
+
+  const segments = anchors.length - 1;
+  const points: [number, number, number][] = [];
+
+  // Catmull-Rom interpolation across anchor waypoints for smooth street curves with clear turns.
+  for (let i = 0; i < totalPoints; i++) {
+    const u = i / (totalPoints - 1);
+    const ts = startSec + Math.round(u * durSec);
+    if (i === 0) {
+      points.push([Number(startLon.toFixed(6)), Number(startLat.toFixed(6)), ts]);
+      continue;
+    }
+    if (i === totalPoints - 1) {
+      points.push([Number(endLon.toFixed(6)), Number(endLat.toFixed(6)), ts]);
+      continue;
+    }
+    const scaled = u * segments;
+    const seg = Math.min(segments - 1, Math.floor(scaled));
+    const t = scaled - seg;
+    const firstAnchor: [number, number] = [startLon, startLat];
+    const lastAnchor: [number, number] = [endLon, endLat];
+    const p0 = anchors[Math.max(0, seg - 1)] ?? firstAnchor;
+    const p1 = anchors[seg] ?? firstAnchor;
+    const p2 = anchors[seg + 1] ?? lastAnchor;
+    const p3 = anchors[Math.min(anchors.length - 1, seg + 2)] ?? p2;
+
+    const t2 = t * t;
+    const t3 = t2 * t;
+    const lon =
+      0.5 *
+      (2 * p1[0] +
+        (-p0[0] + p2[0]) * t +
+        (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 +
+        (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3);
+    const lat =
+      0.5 *
+      (2 * p1[1] +
+        (-p0[1] + p2[1]) * t +
+        (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 +
+        (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3);
+    points.push([Number(lon.toFixed(6)), Number(lat.toFixed(6)), ts]);
+  }
+
+  return { trip_id: trip.id, points };
+}
+
+/** Deterministic mock Tesla Fleet API monthly usage (~$0.60 = 6% of the $10 credit). */
+function buildUsage(now: number, empty: boolean): TeslaUsage {
+  const d = new Date(now);
+  const month = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+  if (empty) {
+    return {
+      month,
+      streaming_signals: 0,
+      commands: 0,
+      data_requests: 0,
+      wakes: 0,
+      as_of: d.toISOString(),
+    };
+  }
+  return {
+    month,
+    streaming_signals: 81_000, // $0.54
+    commands: 10, // $0.01
+    data_requests: 5, // $0.01
+    wakes: 2, // $0.04 -> total $0.60 = 6%
+    as_of: d.toISOString(),
+  };
+}
+
+const MOCK_ROUTE_PATH_RE = /^\/trips\/([^/]+)\/route$/;
+
 export function createMockUpstream(options: { empty?: boolean; scenario?: MockScenario } = {}): Server {
   const scenario: MockScenario = options.scenario ?? 'parked';
   return createServer((req, res) => {
@@ -550,6 +681,18 @@ export function createMockUpstream(options: { empty?: boolean; scenario?: MockSc
       res.end(JSON.stringify(body));
     };
     if (req.method !== 'GET') return send(405, { error: 'method not allowed' });
+
+    const routeMatch = MOCK_ROUTE_PATH_RE.exec(url.pathname);
+    if (routeMatch) {
+      const rawId = routeMatch[1] ?? '';
+      if (!/^[1-9]\d*$/.test(rawId)) return send(400, { error: 'bad_request' });
+      const id = Number(rawId);
+      if (!Number.isSafeInteger(id) || id <= 0) return send(400, { error: 'bad_request' });
+      if (options.empty) return send(404, { error: 'not_found' });
+      const trip = buildTrips(delta).find((t) => t.id === id);
+      if (!trip) return send(404, { error: 'not_found' });
+      return send(200, generateMockTripRoute(trip));
+    }
 
     switch (url.pathname) {
       case '/health':
@@ -602,6 +745,8 @@ export function createMockUpstream(options: { empty?: boolean; scenario?: MockSc
       }
       case '/stats':
         return send(200, { events: 12345, open_trips: 0, open_charges: 0 });
+      case '/usage':
+        return send(200, buildUsage(now, Boolean(options.empty)));
       default:
         return send(404, { error: 'not found' });
     }

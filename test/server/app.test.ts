@@ -325,6 +325,26 @@ describe('FetchUpstreamClient integration', () => {
       const battery = await client.get('battery', { limit: 30 });
       expect(battery.status).toBe(200);
       expect(JSON.parse(battery.body).days).toHaveLength(30);
+
+      const route = await client.getTripRoute(3);
+      expect(route.status).toBe(200);
+      const routeJson = JSON.parse(route.body) as { trip_id: number; points: [number, number, number][] };
+      expect(routeJson.trip_id).toBe(3);
+      expect('vin' in routeJson).toBe(false);
+      expect(routeJson.points.length).toBeGreaterThanOrEqual(40);
+      expect(routeJson.points.length).toBeLessThanOrEqual(120);
+      expect(routeJson.points[0]?.slice(0, 2)).toEqual([-3.71, 40.415]);
+      expect(routeJson.points.at(-1)?.slice(0, 2)).toEqual([-3.677, 40.4388]);
+
+      const missingRoute = await client.getTripRoute(999999);
+      expect(missingRoute.status).toBe(404);
+
+      const usage = await client.get('usage', {});
+      expect(usage.status).toBe(200);
+      const usageJson = JSON.parse(usage.body) as Record<string, unknown>;
+      expect('vin' in usageJson).toBe(false);
+      expect(usageJson.streaming_signals).toBe(81000);
+      expect(usageJson.wakes).toBe(2);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
