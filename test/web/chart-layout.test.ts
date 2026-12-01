@@ -15,4 +15,12 @@ describe('chart touch ergonomics CSS contract', () => {
     const rule = /\.chart-tooltip\s*\{[^}]*\}/.exec(css)?.[0] ?? '';
     expect(rule).toContain('pointer-events: none');
   });
+
+  it('disables pull-to-refresh needle sweep and retract transitions under prefers-reduced-motion', () => {
+    const reducedBlock = css.slice(css.indexOf('@media (prefers-reduced-motion: reduce)'));
+    expect(reducedBlock).toContain('.ptr-gauge--loading .ptr-gauge__needle');
+    expect(reducedBlock).toContain('animation: none');
+    expect(reducedBlock).toContain('.ptr__stage');
+    expect(reducedBlock).toContain('transition: none');
+  });
 });

@@ -1,15 +1,39 @@
 import type { ComponentChildren } from 'preact';
-import { useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { triggerHaptic } from '../lib/haptics.ts';
+import { useT } from '../lib/i18n.tsx';
+import {
+  computeNeedleAngle,
+  evaluatePullMove,
+  evaluatePullRelease,
+  HAPTIC_CROSS_PATTERN,
+  HAPTIC_RELEASE_PATTERN,
+  PULL_MIN_LOADING_MS,
+  PULL_RETRACT_MS,
+  PULL_TRIGGER_PX,
+  type PullState,
+  remainingLoadingMs,
+  shouldStartPull,
+} from '../lib/pull-to-refresh.ts';
+import { PullGauge } from './PullGauge.tsx';
 
-const TRIGGER_PX = 56;
-const MAX_PULL_PX = 76;
+function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
 
 /**
- * Lightweight touch pull-to-refresh for scrollable views.
- * Activates only when scrolled to the top (`scrollY <= 0`). On Android, triggers a short
- * vibration pulse when the refresh threshold is crossed (iOS 26.5+ cannot tick on async
- * gesture completion — documented in docs/DESIGN.md).
+ * Touch pull-to-refresh wrapper with a semicircular speedometer gauge.
+ *
+ * - Updates pull position/progress via requestAnimationFrame and CSS custom properties so the
+ *   children subtree does not re-render on every touchmove pixel.
+ * - Uses transform and opacity only (no animated height) and clears transform when idle so fixed
+ *   sheets/overlays inside views keep their viewport containing block.
+ * - Keeps native vertical scroll and v0.7.0 chart scrub gestures intact (ignores pulls starting
+ *   inside interactive chart containers).
+ * - Guarantees at least 600 ms of visible loading feedback before smoothly retracting.
+ * - On Android, plays a short vibration pulse on threshold cross (re-arming if pulled back) and
+ *   on release. On iOS PWAs, WebKit does not allow haptics from touchmove/touchend (silent).
  */
 export function PullToRefresh({
   onRefresh,
@@ -20,62 +44,258 @@ export function PullToRefresh({
   refreshing?: boolean;
   children: ComponentChildren;
 }) {
-  const [pullPx, setPullPx] = useState(0);
-  const startYRef = useRef<number | null>(null);
-  const crossedRef = useRef(false);
+  const t = useT();
+  const [pullState, setPullState] = useState<PullState>('idle');
 
-  const onTouchStart = (e: TouchEvent) => {
-    if (refreshing || window.scrollY > 0 || e.touches.length !== 1) return;
-    startYRef.current = e.touches[0]?.clientY ?? null;
-    crossedRef.current = false;
-  };
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const stateRef = useRef<PullState>('idle');
+  const startRef = useRef<{ x: number; y: number } | null>(null);
+  const armedHapticRef = useRef(true);
+  const rafIdRef = useRef<number | null>(null);
+  const pendingVisualRef = useRef<{ offsetPx: number; progress: number; state: PullState } | null>(null);
 
-  const onTouchMove = (e: TouchEvent) => {
-    const startY = startYRef.current;
-    if (startY === null) return;
-    if (window.scrollY > 0) {
-      startYRef.current = null;
-      setPullPx(0);
+  const refreshingRef = useRef(refreshing);
+  refreshingRef.current = refreshing;
+  const triggerTimeRef = useRef<number | null>(null);
+  const minTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retractTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearTimers = useCallback(() => {
+    if (minTimerRef.current !== null) {
+      clearTimeout(minTimerRef.current);
+      minTimerRef.current = null;
+    }
+    if (retractTimerRef.current !== null) {
+      clearTimeout(retractTimerRef.current);
+      retractTimerRef.current = null;
+    }
+    if (rafIdRef.current !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
+    pendingVisualRef.current = null;
+  }, []);
+
+  const writeVisualVars = useCallback((offsetPx: number, progress: number, state: PullState) => {
+    const el = rootRef.current;
+    if (!el) return;
+    const reduced = prefersReducedMotion();
+    const angle = computeNeedleAngle(progress, state, reduced);
+    const opacity = state === 'idle' ? 0 : state === 'loading' || state === 'ready' ? 1 : Math.min(1, progress * 1.4);
+    el.style.setProperty('--ptr-offset', `${offsetPx.toFixed(1)}px`);
+    el.style.setProperty('--ptr-progress', String(progress));
+    el.style.setProperty('--ptr-angle', `${angle.toFixed(1)}deg`);
+    el.style.setProperty('--ptr-opacity', opacity.toFixed(3));
+  }, []);
+
+  const scheduleVisualVars = useCallback(
+    (offsetPx: number, progress: number, state: PullState) => {
+      pendingVisualRef.current = { offsetPx, progress, state };
+      if (typeof requestAnimationFrame !== 'function') {
+        const next = pendingVisualRef.current;
+        pendingVisualRef.current = null;
+        if (next) writeVisualVars(next.offsetPx, next.progress, next.state);
+        return;
+      }
+      if (rafIdRef.current !== null) return;
+      rafIdRef.current = requestAnimationFrame(() => {
+        rafIdRef.current = null;
+        const next = pendingVisualRef.current;
+        pendingVisualRef.current = null;
+        if (next) writeVisualVars(next.offsetPx, next.progress, next.state);
+      });
+    },
+    [writeVisualVars],
+  );
+
+  const setStateSynced = useCallback((next: PullState) => {
+    stateRef.current = next;
+    setPullState(next);
+  }, []);
+
+  const beginRetract = useCallback(() => {
+    if (minTimerRef.current !== null) {
+      clearTimeout(minTimerRef.current);
+      minTimerRef.current = null;
+    }
+    triggerTimeRef.current = null;
+    if (prefersReducedMotion()) {
+      writeVisualVars(0, 0, 'idle');
+      setStateSynced('idle');
       return;
     }
-    const currentY = e.touches[0]?.clientY ?? startY;
-    const raw = currentY - startY;
-    if (raw <= 0) {
-      setPullPx(0);
+    writeVisualVars(0, 0, 'retracting');
+    setStateSynced('retracting');
+    if (retractTimerRef.current !== null) clearTimeout(retractTimerRef.current);
+    retractTimerRef.current = setTimeout(() => {
+      retractTimerRef.current = null;
+      writeVisualVars(0, 0, 'idle');
+      setStateSynced('idle');
+    }, PULL_RETRACT_MS);
+  }, [setStateSynced, writeVisualVars]);
+
+  // Finish loading once `refreshing` becomes false AND at least PULL_MIN_LOADING_MS have passed.
+  useEffect(() => {
+    if (stateRef.current !== 'loading') return;
+    if (refreshing) return;
+    const triggeredAt = triggerTimeRef.current;
+    if (triggeredAt === null) {
+      beginRetract();
       return;
     }
-    // Rubber-band damping so the pull feels tactile without fighting native scroll.
-    const damped = Math.min(MAX_PULL_PX, Math.round(raw * 0.45));
-    if (damped >= TRIGGER_PX && !crossedRef.current) {
-      crossedRef.current = true;
-      triggerHaptic(12);
+    const now = Date.now();
+    const waitMs = remainingLoadingMs(triggeredAt, now, now, PULL_MIN_LOADING_MS) ?? 0;
+    if (minTimerRef.current !== null) clearTimeout(minTimerRef.current);
+    if (waitMs <= 0) {
+      beginRetract();
+    } else {
+      minTimerRef.current = setTimeout(() => {
+        minTimerRef.current = null;
+        if (stateRef.current === 'loading' && !refreshingRef.current) {
+          beginRetract();
+        }
+      }, waitMs);
     }
-    setPullPx(damped);
-  };
+  }, [refreshing, beginRetract]);
 
-  const onTouchEnd = () => {
-    const shouldRefresh = pullPx >= TRIGGER_PX;
-    startYRef.current = null;
-    crossedRef.current = false;
-    setPullPx(0);
-    if (shouldRefresh && !refreshing) {
-      onRefresh();
-    }
-  };
+  useEffect(() => clearTimers, [clearTimers]);
 
-  const ready = pullPx >= TRIGGER_PX;
-  const visible = pullPx > 8 || refreshing;
+  // Attach passive touch listeners directly so scrolling stays smooth and non-blocking.
+  useLayoutEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+
+    const onTouchStart = (e: TouchEvent) => {
+      const scrollY = typeof window !== 'undefined' ? window.scrollY : 0;
+      if (
+        !shouldStartPull({
+          state: stateRef.current,
+          scrollY,
+          touchCount: e.touches.length,
+          target: e.target,
+        })
+      ) {
+        startRef.current = null;
+        return;
+      }
+      const touch = e.touches[0];
+      if (!touch) return;
+      startRef.current = { x: touch.clientX, y: touch.clientY };
+      armedHapticRef.current = true;
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      const start = startRef.current;
+      if (!start) return;
+      const touch = e.touches[0];
+      if (!touch) return;
+      const scrollY = typeof window !== 'undefined' ? window.scrollY : 0;
+
+      const res = evaluatePullMove({
+        state: stateRef.current,
+        startX: start.x,
+        startY: start.y,
+        currentX: touch.clientX,
+        currentY: touch.clientY,
+        scrollY,
+        touchCount: e.touches.length,
+        armedHaptic: armedHapticRef.current,
+      });
+
+      armedHapticRef.current = res.armedHaptic;
+
+      if (res.shouldCancel) {
+        startRef.current = null;
+        if (stateRef.current === 'pulling' || stateRef.current === 'ready') {
+          writeVisualVars(0, 0, 'idle');
+          setStateSynced('idle');
+        }
+        return;
+      }
+
+      if (res.fireCrossHaptic) {
+        triggerHaptic(HAPTIC_CROSS_PATTERN);
+      }
+
+      if (res.state !== stateRef.current) {
+        setStateSynced(res.state);
+      }
+      scheduleVisualVars(res.dampedPx, res.progress, res.state);
+    };
+
+    const onTouchEnd = () => {
+      if (!startRef.current) return;
+      startRef.current = null;
+      armedHapticRef.current = true;
+
+      const release = evaluatePullRelease(stateRef.current, prefersReducedMotion());
+      if (release.triggerRefresh) {
+        if (release.fireReleaseHaptic) {
+          triggerHaptic(HAPTIC_RELEASE_PATTERN);
+        }
+        triggerTimeRef.current = Date.now();
+        writeVisualVars(PULL_TRIGGER_PX, 1, 'loading');
+        setStateSynced('loading');
+        onRefresh();
+
+        if (minTimerRef.current !== null) clearTimeout(minTimerRef.current);
+        minTimerRef.current = setTimeout(() => {
+          minTimerRef.current = null;
+          if (stateRef.current === 'loading' && !refreshingRef.current) {
+            beginRetract();
+          }
+        }, PULL_MIN_LOADING_MS);
+      } else if (release.nextState === 'retracting') {
+        beginRetract();
+      } else if (release.nextState === 'idle') {
+        writeVisualVars(0, 0, 'idle');
+        setStateSynced('idle');
+      }
+    };
+
+    const onTouchCancel = () => {
+      if (!startRef.current) return;
+      startRef.current = null;
+      armedHapticRef.current = true;
+      if (stateRef.current === 'pulling' || stateRef.current === 'ready') {
+        writeVisualVars(0, 0, 'idle');
+        setStateSynced('idle');
+      }
+    };
+
+    const passive: AddEventListenerOptions = { passive: true };
+    el.addEventListener('touchstart', onTouchStart, passive);
+    el.addEventListener('touchmove', onTouchMove, passive);
+    el.addEventListener('touchend', onTouchEnd, passive);
+    el.addEventListener('touchcancel', onTouchCancel, passive);
+    return () => {
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchCancel);
+    };
+  }, [onRefresh, beginRetract, scheduleVisualVars, setStateSynced, writeVisualVars]);
+
+  const liveText =
+    pullState === 'loading'
+      ? t('common.refreshing')
+      : pullState === 'ready'
+        ? t('common.releaseToRefresh')
+        : pullState === 'pulling'
+          ? t('common.pullToRefresh')
+          : '';
+
+  const rootClass = `ptr ptr--${pullState}`;
 
   return (
-    <div class="ptr" onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}>
-      <div
-        class={visible ? 'ptr__indicator ptr__indicator--visible' : 'ptr__indicator'}
-        style={pullPx > 0 ? { height: `${Math.max(28, pullPx)}px` } : undefined}
-        aria-live="polite"
-      >
-        {refreshing ? 'Refreshing…' : ready ? 'Release to refresh' : pullPx > 8 ? 'Pull to refresh' : ''}
+    <div ref={rootRef} class={rootClass} data-ptr-state={pullState}>
+      <div class="ptr__stage" aria-hidden="true">
+        <PullGauge progress={pullState === 'loading' || pullState === 'ready' ? 1 : 0} state={pullState} />
       </div>
-      {children}
+      <div class="sr-only" aria-live="polite" aria-atomic="true">
+        {liveText}
+      </div>
+      <div class="ptr__content">{children}</div>
     </div>
   );
 }
