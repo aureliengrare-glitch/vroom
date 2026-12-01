@@ -174,6 +174,52 @@ export const MIGRATIONS: readonly string[] = [
   ALTER TABLE notification_log ADD COLUMN title TEXT;
   ALTER TABLE notification_log ADD COLUMN body TEXT;
   `,
+  // Schema v8 (0.9.0): named places + dismissed suggestions, migrating existing Home settings.
+  `
+  CREATE TABLE IF NOT EXISTS places (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind        TEXT    NOT NULL CHECK (kind IN ('home', 'user')),
+    name        TEXT    CHECK ((kind = 'home' AND name IS NULL) OR (name IS NOT NULL AND length(trim(name)) BETWEEN 1 AND 40)),
+    icon        TEXT    NOT NULL CHECK (icon IN ('home', 'work', 'school', 'shop', 'charger', 'star', 'pin')),
+    lat         REAL    NOT NULL CHECK (lat >= -90 AND lat <= 90),
+    lon         REAL    NOT NULL CHECK (lon >= -180 AND lon <= 180),
+    radius_m    INTEGER NOT NULL DEFAULT 150 CHECK (radius_m >= 10 AND radius_m <= 10000),
+    created_at  INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS places_single_home ON places(kind) WHERE kind = 'home';
+  CREATE TABLE IF NOT EXISTS dismissed_place_suggestions (
+    cluster_key  TEXT    PRIMARY KEY,
+    dismissed_at INTEGER NOT NULL
+  );
+  INSERT OR IGNORE INTO places (kind, name, icon, lat, lon, radius_m, created_at, updated_at)
+  SELECT
+    'home',
+    NULL,
+    'home',
+    CAST(json_extract(lat_row.value, '$') AS REAL),
+    CAST(json_extract(lon_row.value, '$') AS REAL),
+    CASE
+      WHEN rad_row.value IS NOT NULL
+        AND json_valid(rad_row.value)
+        AND json_type(rad_row.value, '$') IN ('integer', 'real')
+        AND CAST(json_extract(rad_row.value, '$') AS INTEGER) BETWEEN 10 AND 10000
+      THEN CAST(json_extract(rad_row.value, '$') AS INTEGER)
+      ELSE 150
+    END,
+    COALESCE(lat_row.updated_at, CAST(strftime('%s', 'now') AS INTEGER) * 1000),
+    COALESCE(lat_row.updated_at, CAST(strftime('%s', 'now') AS INTEGER) * 1000)
+  FROM settings AS lat_row
+  JOIN settings AS lon_row ON lon_row.key = 'homeLon'
+  LEFT JOIN settings AS rad_row ON rad_row.key = 'homeRadiusM'
+  WHERE lat_row.key = 'homeLat'
+    AND json_valid(lat_row.value)
+    AND json_valid(lon_row.value)
+    AND json_type(lat_row.value, '$') IN ('integer', 'real')
+    AND json_type(lon_row.value, '$') IN ('integer', 'real')
+    AND CAST(json_extract(lat_row.value, '$') AS REAL) BETWEEN -90 AND 90
+    AND CAST(json_extract(lon_row.value, '$') AS REAL) BETWEEN -180 AND 180;
+  `,
 ];
 
 export function openAuthDatabase(dataDir: string): DatabaseSync {

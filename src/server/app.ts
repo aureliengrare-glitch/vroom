@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { AUTH_ROUTES } from '../shared/auth-api.ts';
 import { PUSH_ROUTES } from '../shared/notifications.ts';
+import { PLACES_ROUTES } from '../shared/places.ts';
 import { SETTINGS_ROUTES } from '../shared/settings.ts';
 import type { ChallengeStore } from './auth/challenges.ts';
 import { requireSession } from './auth/middleware.ts';
@@ -18,6 +19,8 @@ import { requestLogger } from './http/request-logger.ts';
 import { noStore, securityHeaders } from './http/security-headers.ts';
 import { mountStatic } from './http/static.ts';
 import type { Logger } from './logger.ts';
+import { placesRoutes } from './places/routes.ts';
+import type { PlacesStore } from './places/store.ts';
 import { proxyRoutes } from './proxy/routes.ts';
 import type { UpstreamClient } from './proxy/upstream.ts';
 import { pushRoutes } from './push/routes.ts';
@@ -34,6 +37,8 @@ export interface AppDeps {
   store: AuthStore;
   /** Owner settings + manual charge costs (dashboard DB, not the ingestor). */
   settings: SettingsStore;
+  /** Named places + dismissed suggestions (dashboard DB, mirrored with Home settings). */
+  places: PlacesStore;
   /** Push subscriptions + notification state/log (dashboard DB). */
   pushStore: PushStore;
   /** Web Push delivery implementation; null when VAPID is not configured. */
@@ -88,6 +93,13 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.use('/api/*', requireSession(deps.sessions, cookie));
   app.on('POST', SETTINGS_ROUTES.save, requireJsonPostFromOrigin(config.origin));
   app.on('POST', SETTINGS_ROUTES.chargeCost, requireJsonPostFromOrigin(config.origin));
+  app.on('POST', PLACES_ROUTES.create, requireJsonPostFromOrigin(config.origin));
+  app.on('POST', PLACES_ROUTES.dismissSuggestion, requireJsonPostFromOrigin(config.origin));
+  app.on(
+    ['PATCH', 'DELETE'],
+    PLACES_ROUTES.itemPattern,
+    requireJsonMutationFromOrigin(config.origin, ['PATCH', 'DELETE']),
+  );
   app.on(
     ['POST', 'DELETE'],
     PUSH_ROUTES.subscription,
@@ -95,7 +107,8 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   );
   app.on('POST', PUSH_ROUTES.test, rateLimit({ name: 'push-test', windowMs: 5 * 60_000, max: 5, now }));
   app.on('POST', PUSH_ROUTES.test, requireJsonPostFromOrigin(config.origin));
-  app.route('/api', settingsRoutes({ settings: deps.settings, now }));
+  app.route('/api', settingsRoutes({ settings: deps.settings, places: deps.places, now }));
+  app.route('/api', placesRoutes({ places: deps.places, settings: deps.settings, now }));
   app.route(
     '/api',
     pushRoutes({

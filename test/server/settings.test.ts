@@ -229,7 +229,12 @@ describe('settings routes', () => {
     const res = await app.request('/api/settings', { headers: { Cookie: `tsid=${tsid}` } });
     expect(res.status).toBe(200);
     expect(res.headers.get('cache-control')).toBe('no-store');
-    expect(await res.json()).toEqual({ settings: DEFAULT_SETTINGS, chargeCosts: [] });
+    expect(await res.json()).toEqual({
+      settings: DEFAULT_SETTINGS,
+      chargeCosts: [],
+      places: [],
+      dismissedSuggestions: [],
+    });
   });
 
   it('POST /api/settings requires the exact Origin + JSON (CSRF) and persists a partial patch', async () => {

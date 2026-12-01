@@ -7,6 +7,7 @@ import { migrate, SqliteAuthStore } from '../../src/server/auth/store.ts';
 import { SimpleWebAuthnService } from '../../src/server/auth/webauthn.ts';
 import { loadConfig } from '../../src/server/config.ts';
 import type { Logger } from '../../src/server/logger.ts';
+import { SqlitePlacesStore } from '../../src/server/places/store.ts';
 import type { UpstreamClient } from '../../src/server/proxy/upstream.ts';
 import { SqlitePushStore } from '../../src/server/push/store.ts';
 import { SqliteSettingsStore } from '../../src/server/settings/store.ts';
@@ -62,6 +63,7 @@ export function buildTestApp(overrides: Partial<AppDeps> = {}) {
     logger: silentLogger,
     store,
     settings: overrides.settings ?? new SqliteSettingsStore(db),
+    places: overrides.places ?? new SqlitePlacesStore(db),
     pushStore: overrides.pushStore ?? new SqlitePushStore(db),
     pushSender: overrides.pushSender ?? null,
     setupPairing: new SetupPairingService({ store, now: clock.now }),
