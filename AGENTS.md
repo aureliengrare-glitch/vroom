@@ -11,6 +11,7 @@ Pour tout travail d'interface, applique les skills installés (niveau utilisateu
 - `design-taste-frontend` : UNIQUEMENT pour une page vitrine ou landing marketing, jamais pour les écrans de l'app.
 
 Règles :
+
 - Vérifie le rendu réel (mobile et desktop) avant de conclure.
 - N'exécute pas `scripts/impeccable` ni `impeccable login`, n'active aucun hook, ne connecte aucun MCP externe (ThinkUI, Uizze).
 - Garde le système de style existant du projet ; n'en introduis pas un second.
